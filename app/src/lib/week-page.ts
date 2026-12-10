@@ -328,3 +328,40 @@ export function mergeSlot<T extends SlotRow & { id: string }>(entries: T[], day:
     remove: plates.flatMap((p) => [p.dish.id, ...p.sides.map((s) => s.id)]),
   };
 }
+
+/**
+ * Remove one dish of a split meal (design D, "Remove this dish"). A plate's
+ * people join the main dish. The main's people join `joinId` (another dish of
+ * the slot), or are left without a dish when `joinId` is null so a new dish
+ * can be chosen for them; the next dish then becomes the main.
+ */
+export function removeDish<T extends SlotRow & { id: string }>(
+  entries: T[],
+  day: number,
+  slot: MealSlot,
+  dishId: string,
+  householdIds: readonly string[],
+  away: ReadonlySet<string>,
+  joinId: string | null = null
+): SlotChanges & { people: string[] } {
+  const { main, sides, plates } = splitSlot(entries, day, slot);
+  const plate = plates.find((p) => p.dish.id === dishId);
+  if (plate) {
+    const people = (plate.dish.person_ids ?? []).filter((id) => !away.has(id));
+    return { ...detachPerson(entries, day, slot, plate.dish.person_ids ?? [], householdIds, away, { join: true }), people };
+  }
+  if (!main || main.id !== dishId) return { update: [], remove: [], people: [] };
+  const onPlates = new Set(plates.flatMap((p) => p.dish.person_ids ?? []));
+  const ids = main.person_ids ?? [];
+  const people = (ids.length === 0 ? householdIds.filter((id) => !onPlates.has(id)) : ids).filter((id) => !away.has(id));
+  const remove = [main.id, ...sides.map((s) => s.id)];
+  const target = joinId ? plates.find((p) => p.dish.id === joinId) : undefined;
+  if (!target) return { update: [], remove, people };
+  const current = target.dish.person_ids ?? [];
+  const next = [...current, ...people.filter((id) => !current.includes(id))];
+  return {
+    update: [target.dish, ...target.sides].map((row) => ({ id: row.id, person_ids: next })),
+    remove,
+    people,
+  };
+}

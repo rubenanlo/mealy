@@ -75,6 +75,7 @@ import {
   mergeSlot,
   movePeople,
   openMeals,
+  removeDish,
   splitSlot,
   weekProgress,
   type PersonMeal,
@@ -727,30 +728,37 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   };
 
   const openEntry = entries.find((e) => e.id === openEntryId) ?? null;
-  const openSides = (() => {
-    if (!openEntry) return [];
-    const split = splitSlot(entries, openEntry.day, openEntry.slot);
-    if (split.main?.id === openEntry.id) return split.sides;
-    return split.plates.find((p) => p.dish.id === openEntry.id)?.sides ?? [];
-  })();
+  /** Sides of one dish of a slot (the main's or a plate's). */
+  const sidesOf = (entry: PlanEntry) => {
+    const split = splitSlot(entries, entry.day, entry.slot);
+    if (split.main?.id === entry.id) return split.sides;
+    return split.plates.find((p) => p.dish.id === entry.id)?.sides ?? [];
+  };
 
-  /** Every dish of the open meal, for the "Different dishes" cards (design B2). */
-  const openDishes: SheetDish[] = (() => {
-    if (!openEntry || openEntry.leftover_of) return [];
-    const { main, plates } = splitSlot(entries, openEntry.day, openEntry.slot);
-    if (!main || main.leftover_of) return [];
+  /**
+   * Every dish of the open meal, each with its own cook, note, guests and sides
+   * (design D). The person view and leftovers show just the one row.
+   */
+  const sheetDishes: SheetDish[] = (() => {
+    if (!openEntry) return [];
     const away = awayIds(absences, openEntry.day, openEntry.slot);
     const home = eaterIds.filter((id) => !away.has(id));
-    return [main, ...plates.map((p) => p.dish)].map((dish) => ({
+    const { main, plates } = splitSlot(entries, openEntry.day, openEntry.slot);
+    const whole = !viewPerson && !openEntry.leftover_of && main && !main.leftover_of;
+    const rows = whole ? [main, ...plates.map((p) => p.dish)] : [openEntry];
+    return rows.map((dish) => ({
       id: dish.id,
+      entry: dish,
       title: titleOf(dish),
       coverPath: dish.recipe_id ? (recipeById.get(dish.recipe_id)?.cover_image_path ?? null) : null,
+      hasRecipe: !!dish.recipe_id,
       personIds: dish.person_ids.length === 0 ? home : dish.person_ids.filter((id) => !away.has(id)),
-      isMain: dish.id === main.id,
+      isMain: dish.id === (whole ? main.id : openEntry.id),
+      sides: sidesOf(dish),
     }));
   })();
 
-  /** Design B3: moves in the meal sheet save right away, then reload. */
+  /** Moves between dishes save right away, then reload. */
   const dishActions: DishActions | undefined = openEntry
     ? (() => {
         const { day, slot } = openEntry;
@@ -771,32 +779,52 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         return {
           onMovePerson: (personId, dishId) =>
             run(() => applySlotChanges(movePeople(entries, day, slot, [personId], dishId, eaterIds, away))),
-          onMoveAway: (personId) =>
+          onSetAway: (personId, isAway) =>
             run(async () => {
-              await applySlotChanges(detachPerson(entries, day, slot, personId, eaterIds, away));
-              await applyAway([{ day, slot, personId, away: true }]);
+              if (isAway) {
+                const main = splitSlot(entries, day, slot).main;
+                // The open row may be the one that goes: keep the sheet on the meal.
+                if (main && main.id !== openEntryId) setOpenEntryId(main.id);
+                await applySlotChanges(detachPerson(entries, day, slot, personId, eaterIds, away));
+              }
+              await applyAway([{ day, slot, personId, away: isAway }]);
             }),
           onChooseDish: (personIds) => leaveSheet(() => setAddTarget({ mode: 'plate', day, slot, personIds })),
-          onChangeDish: (dishId) => {
-            const entry = entries.find((x) => x.id === dishId);
-            if (entry) leaveSheet(() => openSwap(entry));
+          onRemoveDish: (dishId, joinId = null) => {
+            const { main, plates } = splitSlot(entries, day, slot);
+            const changes = removeDish(entries, day, slot, dishId, eaterIds, away, joinId);
+            if (changes.remove.length === 0 && changes.update.length === 0) return;
+            const isMain = main?.id === dishId;
+            // Keep the sheet on a dish that stays.
+            const stays = isMain ? (joinId ?? plates[0]?.dish.id ?? null) : (main?.id ?? null);
+            if (isMain && !joinId) {
+              // A new dish for the main's people: remove it, then pick their dish.
+              void (async () => {
+                try {
+                  await applySlotChanges(changes);
+                } catch {
+                  notify(d.common.genericError, '');
+                }
+                await reload();
+                leaveSheet(() => setAddTarget({ mode: 'plate', day, slot, personIds: changes.people }));
+              })();
+              return;
+            }
+            if (openEntryId === dishId || isMain) setOpenEntryId(stays);
+            run(() => applySlotChanges(changes));
           },
-          onRemoveDish: (dishId) => {
-            const plate = splitSlot(entries, day, slot).plates.find((p) => p.dish.id === dishId);
-            if (!plate) return;
-            if (openEntryId === dishId) setOpenEntryId(splitSlot(entries, day, slot).main?.id ?? null);
-            run(() => applySlotChanges(detachPerson(entries, day, slot, plate.dish.person_ids, eaterIds, away, { join: true })));
+          onSameForEveryone: () => {
+            const main = splitSlot(entries, day, slot).main;
+            if (main) setOpenEntryId(main.id);
+            run(() => applySlotChanges(mergeSlot(entries, day, slot)));
           },
-          onSameForEveryone: () => run(() => applySlotChanges(mergeSlot(entries, day, slot))),
-          onOpenDish: (dishId) => setOpenEntryId(dishId),
         };
       })()
     : undefined;
 
-  /** Write a meal's details: as each one changes (close = false) and again on Done. */
-  const saveEntry = async (patch: MealPatch, close = true) => {
-    const entry = openEntry;
-    if (close) setOpenEntryId(null);
+  /** Write one dish's details as they change; its sides feed the same people. */
+  const saveDish = async (dishId: string, patch: MealPatch) => {
+    const entry = entries.find((e) => e.id === dishId);
     if (!entry) return;
     const unchanged =
       JSON.stringify(entry.person_ids) === JSON.stringify(patch.person_ids) &&
@@ -805,28 +833,35 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
       !!entry.cook_part === patch.cook_part &&
       (entry.instructions ?? null) === patch.instructions;
     if (unchanged) return;
+    const sides = sidesOf(entry);
+    setEntries((prev) =>
+      prev.map((e) =>
+        e.id === dishId
+          ? { ...e, ...patch }
+          : sides.some((x) => x.id === e.id)
+            ? { ...e, person_ids: patch.person_ids, guest_count: patch.guest_count }
+            : e
+      )
+    );
     await supabase.from('plan_entries').update(patch).eq('id', entry.id);
-    // Sides feed the same people.
-    if (openSides.length > 0) {
+    if (sides.length > 0) {
       await supabase
         .from('plan_entries')
         .update({ person_ids: patch.person_ids, guest_count: patch.guest_count })
         .in(
           'id',
-          openSides.map((s) => s.id)
+          sides.map((x) => x.id)
         );
     }
     await reload();
   };
 
+  /** "Remove this meal": every dish of the sheet and their sides. */
   const removeMeal = async () => {
-    const entry = openEntry;
+    const ids = sheetDishes.flatMap((dish) => [dish.id, ...dish.sides.map((x) => x.id)]);
     setOpenEntryId(null);
-    if (!entry) return;
-    await supabase
-      .from('plan_entries')
-      .delete()
-      .in('id', [entry.id, ...openSides.map((s) => s.id)]);
+    if (ids.length === 0) return;
+    await supabase.from('plan_entries').delete().in('id', ids);
     await reload();
   };
 
@@ -1703,39 +1738,33 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
 
       <MealSheet
         visible={openEntry !== null}
-        entry={openEntry}
-        sides={openSides}
         heading={openEntry ? `${d.common.days[openEntry.day]} · ${slotLabel(openEntry.slot)}` : ''}
-        title={openEntry ? titleOf(openEntry) : ''}
-        coverPath={openEntry?.recipe_id ? (recipeById.get(openEntry.recipe_id)?.cover_image_path ?? null) : null}
-        hasRecipe={!!openEntry?.recipe_id}
+        dishes={sheetDishes}
         eaters={eaters}
         away={openEntry ? awayIds(absences, openEntry.day, openEntry.slot) : new Set()}
         employeeName={employee?.name ?? null}
         sideTitle={titleOf}
-        onOpenRecipe={(servings) => {
-          const id = openEntry?.recipe_id;
+        onOpenRecipe={(dishId, servings) => {
+          const id = entries.find((e) => e.id === dishId)?.recipe_id;
           setOpenEntryId(null);
           if (id) router.push({ pathname: '/recipe/[id]', params: { id, planServings: String(servings) } });
         }}
-        onSwap={() => {
-          if (!openEntry) return;
-          const entry = openEntry;
+        onChangeDish={(dishId) => {
+          const entry = entries.find((e) => e.id === dishId);
+          if (!entry) return;
           setOpenEntryId(null);
           afterSheet(() => openSwap(entry));
         }}
-        onAddSide={() => {
-          if (!openEntry) return;
-          const entry = openEntry;
+        onSaveDish={(dishId, patch) => void saveDish(dishId, patch)}
+        onAddSide={(dishId) => {
+          const entry = entries.find((e) => e.id === dishId);
+          if (!entry) return;
           setOpenEntryId(null);
           afterSheet(() => setAddTarget({ mode: 'side', entry }));
         }}
         onRemoveSide={(id) => void removeSide(id)}
-        onSave={(patch) => void saveEntry(patch)}
-        onChange={(patch) => void saveEntry(patch, false)}
-        onRemove={() => void removeMeal()}
+        onRemoveMeal={() => void removeMeal()}
         onClose={() => setOpenEntryId(null)}
-        dishes={openDishes}
         dishActions={viewPerson ? undefined : dishActions}
       />
 
