@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Pressable, Switch, Text, View } from 'react-native';
+import { Animated, Easing, LayoutAnimation, Platform, Pressable, Switch, Text, UIManager, View } from 'react-native';
 
 import { GuestStepper } from '@/components/guest-stepper';
 import { PersonChip, type PersonLike } from '@/components/person-chip';
@@ -21,6 +21,57 @@ export interface MealPatch {
 }
 
 type CookChoice = 'family' | 'employee' | 'part';
+
+if (Platform.OS === 'android') UIManager.setLayoutAnimationEnabledExperimental?.(true);
+
+/** Let the next layout change (rows appearing, faces moving, the sheet resizing) ease in. */
+const smooth = () =>
+  LayoutAnimation.configureNext(LayoutAnimation.create(220, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity));
+
+const nativeDriver = Platform.OS !== 'web';
+
+/** A screen of the sheet slides in from the side it came from (forward = from the right). */
+function SlideIn({ dir, children }: { dir: number; children: ReactNode }) {
+  const v = useRef(new Animated.Value(dir === 0 ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(v, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: nativeDriver }).start();
+  }, [v]);
+  return (
+    <Animated.View
+      style={{
+        gap: 14,
+        opacity: v,
+        transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [dir * 40, 0] }) }],
+      }}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/** Round tick that pops when it turns on. */
+function PopTick({ on, onColor, offColor, checkColor }: { on: boolean; onColor: string; offColor: string; checkColor: string }) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    if (!on) return;
+    scale.setValue(0.6);
+    Animated.spring(scale, { toValue: 1, friction: 4, tension: 180, useNativeDriver: nativeDriver }).start();
+  }, [on, scale]);
+  return on ? (
+    <Animated.View
+      style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: onColor, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}
+    >
+      <Ionicons name="checkmark" size={16} color={checkColor} />
+    </Animated.View>
+  ) : (
+    <View style={{ width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: offColor }} />
+  );
+}
 
 /** One dish of the meal: its own row, with its own cook, note, guests and sides. */
 export interface SheetDish {
@@ -125,15 +176,35 @@ export function MealSheet({
   const [joinTo, setJoinTo] = useState<string>('new');
   const [confirm, setConfirm] = useState<{ kind: 'merge' } | { kind: 'removeDish'; dishId: string } | null>(null);
 
+  const showConfirm = (next: typeof confirm) => {
+    smooth();
+    setConfirm(next);
+  };
+  /** Which way the next screen slides in: 1 forward, -1 back, 0 no slide. */
+  const dir = useRef(0);
+  const openEdit = (on: boolean) => {
+    dir.current = on ? 1 : -1;
+    smooth();
+    setEditing(on);
+  };
+
   // A different meal opening starts again on the read view.
   const mealKey = visible ? (dishes[0]?.entry.day ?? '') + '-' + (dishes[0]?.entry.slot ?? '') : null;
   useEffect(() => {
+    dir.current = 0;
     setEditing(false);
     setPage(null);
     setConfirm(null);
   }, [mealKey]);
 
   const eaterIds = eaters.map((p) => p.id);
+  // Someone moved, a dish came or went: let the rows and faces glide into place.
+  const shape = dishes.map((x) => `${x.id}:${x.personIds.join('.')}:${x.sides.length}`).join('|') + `|${[...away].join('.')}`;
+  const lastShape = useRef(shape);
+  if (lastShape.current !== shape) {
+    lastShape.current = shape;
+    smooth();
+  }
   const home = eaters.filter((p) => !away.has(p.id));
   const multi = dishes.length > 1;
   const dishOf = (id: string) => dishes.find((x) => x.id === id) ?? null;
@@ -169,6 +240,8 @@ export function MealSheet({
     if (dish && (dish.entry.instructions ?? null) !== next) onSaveDish(id, patchOf(dish.entry, { instructions: next }));
   };
   const go = (next: Page | null) => {
+    dir.current = next ? 1 : -1;
+    smooth();
     flushNote();
     noteFor.current = null;
     setConfirm(null);
@@ -253,6 +326,7 @@ export function MealSheet({
         backgroundColor: pressed ? colors.cardPressed : 'transparent',
         marginHorizontal: -14,
         paddingHorizontal: 14,
+        transform: [{ scale: pressed ? 0.985 : 1 }],
       })}
     >
       <Text
@@ -285,25 +359,18 @@ export function MealSheet({
     </View>
   );
 
-  const tick = (on: boolean) =>
-    on ? (
-      <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: colors.text, alignItems: 'center', justifyContent: 'center' }}>
-        <Ionicons name="checkmark" size={16} color={colors.bg} />
-      </View>
-    ) : (
-      <View style={{ width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: colors.border }} />
-    );
+  const tick = (on: boolean) => <PopTick on={on} onColor={colors.text} offColor={colors.border} checkColor={colors.bg} />;
 
   const confirmBox = (title: string, message: string, label: string, onYes: () => void) => (
     <View style={{ gap: 8, borderRadius: radius.card, backgroundColor: colors.bgGrouped, padding: 12 }}>
       <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.small }}>{title}</Text>
       <Muted>{message}</Muted>
       <View style={{ flexDirection: 'row', gap: 8 }}>
-        <Button label={d.common.cancel} kind="secondary" onPress={() => setConfirm(null)} style={{ flex: 1 }} />
+        <Button label={d.common.cancel} kind="secondary" onPress={() => showConfirm(null)} style={{ flex: 1 }} />
         <Button
           label={label}
           onPress={() => {
-            setConfirm(null);
+            showConfirm(null);
             onYes();
           }}
           style={{ flex: 2 }}
@@ -347,11 +414,11 @@ export function MealSheet({
         )}
         <Muted>{t.noteGoesToo}</Muted>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Button label={d.common.cancel} kind="secondary" onPress={() => setConfirm(null)} style={{ flex: 1 }} />
+          <Button label={d.common.cancel} kind="secondary" onPress={() => showConfirm(null)} style={{ flex: 1 }} />
           <Button
             label={t.removeDishConfirm}
             onPress={() => {
-              setConfirm(null);
+              showConfirm(null);
               actions.onRemoveDish(dish.id, joinTo === 'new' ? null : joinTo);
             }}
             style={{ flex: 2 }}
@@ -582,7 +649,7 @@ export function MealSheet({
     title = t.editMeal;
     subtitle = heading;
     headerRight = (
-      <LinkButton label={t.doneEditing} onPress={() => setEditing(false)} textStyle={{ fontSize: fontSize.small }} />
+      <LinkButton label={t.doneEditing} onPress={() => openEdit(false)} textStyle={{ fontSize: fontSize.small }} />
     );
     body = (
       <>
@@ -594,7 +661,7 @@ export function MealSheet({
                 right: (
                   <Switch
                     value={multi}
-                    onValueChange={(v) => (v ? go({ kind: 'add' }) : multi ? setConfirm({ kind: 'merge' }) : undefined)}
+                    onValueChange={(v) => (v ? go({ kind: 'add' }) : multi ? showConfirm({ kind: 'merge' }) : undefined)}
                     accessibilityLabel={t.differentDishes}
                   />
                 ),
@@ -636,7 +703,7 @@ export function MealSheet({
                       danger: true,
                       onPress: () => {
                         setJoinTo(dishes.find((x) => x.id !== dish.id)?.id ?? 'new');
-                        setConfirm({ kind: 'removeDish', dishId: dish.id });
+                        showConfirm({ kind: 'removeDish', dishId: dish.id });
                       },
                     })
                   : null}
@@ -671,7 +738,7 @@ export function MealSheet({
     );
   } else {
     // ---------- read view ----------
-    headerRight = <LinkButton label={t.edit} onPress={() => setEditing(true)} textStyle={{ fontSize: fontSize.small }} />;
+    headerRight = <LinkButton label={t.edit} onPress={() => openEdit(true)} textStyle={{ fontSize: fontSize.small }} />;
     footer = <Button label={t.done} onPress={close} />;
     body = (
       <>
@@ -710,6 +777,7 @@ export function MealSheet({
                     alignItems: 'center',
                     gap: 6,
                     backgroundColor: pressed ? colors.cardPressed : 'transparent',
+                    transform: [{ scale: pressed ? 0.96 : 1 }],
                   })}
                 >
                   <Ionicons name={dish.hasRecipe ? 'book-outline' : 'swap-horizontal'} size={16} color={colors.text} />
@@ -734,6 +802,7 @@ export function MealSheet({
     );
   }
 
+  const screenKey = page ? `${page.kind}-${'dishId' in page ? page.dishId : ''}` : editing ? 'edit' : 'view';
   return (
     <WeekSheet
       visible={visible}
@@ -743,7 +812,9 @@ export function MealSheet({
       headerRight={headerRight}
       footer={footer}
     >
-      {body}
+      <SlideIn key={screenKey} dir={dir.current}>
+        {body}
+      </SlideIn>
     </WeekSheet>
   );
 }
