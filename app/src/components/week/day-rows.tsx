@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { PersonChip, type PersonLike } from '@/components/person-chip';
@@ -20,8 +19,8 @@ interface RecipeLike {
  * The week as seven compact day blocks (design A): a day line, then one row
  * per meal with a thumbnail, the dish (+ sides) and who cooks. Empty meals
  * are a dashed "+ Add" row; going-out meals say so instead. Tapping a dish
- * opens its recipe and its ··· opens the meal's details; people eating out
- * show as hollow faces on that meal.
+ * opens the meal's details (its recipe is one tap further, via "Open
+ * recipe"); people eating out show as hollow faces on that meal.
  */
 export function DayRows({
   weekIso,
@@ -34,7 +33,6 @@ export function DayRows({
   onAdd,
   onOpen,
   onAddFor,
-  onOpenDish,
   onHome,
 }: {
   weekIso: string;
@@ -45,11 +43,10 @@ export function DayRows({
   todayIndex: number;
   readOnly: boolean;
   onAdd: (day: number, slot: MealSlot) => void;
+  /** Open a dish's meal details sheet. */
   onOpen: (entry: PlanEntry) => void;
   /** Add a dish just for these people (they're home but the meal's dish is for someone else). */
   onAddFor: (day: number, slot: MealSlot, personIds: string[]) => void;
-  /** A dish in a meal with several dishes (one per group of people): open its recipe. */
-  onOpenDish: (entry: PlanEntry) => void;
   onHome: () => void;
 }) {
   const { colors } = useTheme();
@@ -214,7 +211,7 @@ export function DayRows({
                 ) : null;
               if (plates.length > 0) {
                 // Several dishes for different people (design E3): side-by-side
-                // cards (photo, title, eaters); tap = that dish's recipe, ··· = details.
+                // cards (photo, title, eaters); tap = that dish's details.
                 const dishes = [{ entry: main, sides }, ...plates.map((p) => ({ entry: p.dish, sides: p.sides }))];
                 const scroll = dishes.length > 2;
                 const extra = [
@@ -235,8 +232,7 @@ export function DayRows({
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={fmt(t.openDishA11y, { title, names: who.map((p) => p.name).join(', ') })}
-                        onPress={() => onOpenDish(dish)}
-                        onLongPress={readOnly ? undefined : () => onOpen(dish)}
+                        onPress={() => onOpen(dish)}
                         style={({ pressed }) => ({
                           borderWidth: 1,
                           borderColor: colors.border,
@@ -258,27 +254,6 @@ export function DayRows({
                           </View>
                         </View>
                       </Pressable>
-                      {readOnly ? null : (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={fmt(d.plan.editMealA11y, { title: titleOf(dish) })}
-                          onPress={() => onOpen(dish)}
-                          hitSlop={6}
-                          style={({ pressed }) => ({
-                            position: 'absolute',
-                            top: 6,
-                            right: 6,
-                            width: 32,
-                            height: 32,
-                            borderRadius: 16,
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            backgroundColor: pressed ? colors.cardPressed : colors.card,
-                          })}
-                        >
-                          <Ionicons name="ellipsis-horizontal" size={16} color={colors.text} />
-                        </Pressable>
-                      )}
                     </View>
                   );
                 });
@@ -310,9 +285,8 @@ export function DayRows({
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={recipe ? fmt(t.openRecipeA11y, { title: titleOf(main) }) : titleOf(main)}
-                  onPress={() => onOpenDish(main)}
-                  onLongPress={() => onOpen(main)}
+                  accessibilityLabel={fmt(d.plan.editMealA11y, { title: titleOf(main) })}
+                  onPress={() => onOpen(main)}
                   style={({ pressed }) => ({
                     flex: 1,
                     flexDirection: 'row',
@@ -349,24 +323,6 @@ export function DayRows({
                   {employee ? (
                     <Badge label={main.cook_part ? `${t.employee} · ${d.aiPlan.partBadge}` : t.employee} />
                   ) : null}
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={fmt(d.plan.editMealA11y, { title: titleOf(main) })}
-                  onPress={() => onOpen(main)}
-                  hitSlop={6}
-                  style={({ pressed }) => ({
-                    width: 36,
-                    height: 36,
-                    borderRadius: 18,
-                    borderWidth: 1,
-                    borderColor: colors.border,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: pressed ? colors.cardPressed : 'transparent',
-                  })}
-                >
-                  <Ionicons name="ellipsis-horizontal" size={16} color={colors.text} />
                 </Pressable>
                 </View>
                 {addFor}

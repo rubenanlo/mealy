@@ -82,7 +82,6 @@ describe('week page sheets', () => {
         onAdd={onAdd}
         onOpen={onOpen}
         onAddFor={() => {}}
-        onOpenDish={() => {}}
         onHome={() => {}}
       />
     );
@@ -98,9 +97,8 @@ describe('week page sheets', () => {
   });
 
   it('day rows show a card per dish of a split meal and open the tapped one', () => {
-    const onOpenDish = jest.fn();
     const onOpen = jest.fn();
-    const { getByLabelText, getByText } = wrap(
+    const { getByLabelText, getByText, queryByLabelText } = wrap(
       <DayRows
         weekIso={WEEK}
         entries={[entry({ person_ids: ['r'] }), entry({ id: 'rice', recipe_id: null, custom_title: 'Fried rice', person_ids: ['m'], position: 1 })]}
@@ -112,15 +110,16 @@ describe('week page sheets', () => {
         onAdd={() => {}}
         onOpen={onOpen}
         onAddFor={() => {}}
-        onOpenDish={onOpenDish}
         onHome={() => {}}
       />
     );
     expect(getByText('Fried rice')).toBeTruthy();
     fireEvent.press(getByLabelText('Open Fried rice, for Marc'));
-    expect(onOpenDish).toHaveBeenCalledWith(expect.objectContaining({ id: 'rice' }));
-    fireEvent.press(getByLabelText('Edit Salmon with dill'));
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }));
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'rice' }));
+    fireEvent.press(getByLabelText('Open Salmon with dill, for Ruben'));
+    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'e1' }));
+    // No separate ··· button on the cards any more.
+    expect(queryByLabelText('Edit Salmon with dill')).toBeNull();
   });
 
   it('day rows say who a dish is for and offer a dish for the others', () => {
@@ -137,7 +136,6 @@ describe('week page sheets', () => {
         onAdd={() => {}}
         onOpen={() => {}}
         onAddFor={onAddFor}
-        onOpenDish={() => {}}
         onHome={() => {}}
       />
     );
@@ -146,10 +144,9 @@ describe('week page sheets', () => {
     expect(onAddFor).toHaveBeenCalledWith(0, 'dinner', ['r']);
   });
 
-  it('tapping a dish opens its recipe, ··· opens its details, and who is out shows on that meal', () => {
-    const onOpenDish = jest.fn();
+  it('tapping a dish opens its details, with no ··· button, and who is out shows on that meal', () => {
     const onOpen = jest.fn();
-    const { getByLabelText, getAllByText } = wrap(
+    const { getAllByLabelText, getAllByText, queryByLabelText } = wrap(
       <DayRows
         weekIso={WEEK}
         entries={[entry({})]}
@@ -161,14 +158,12 @@ describe('week page sheets', () => {
         onAdd={() => {}}
         onOpen={onOpen}
         onAddFor={() => {}}
-        onOpenDish={onOpenDish}
         onHome={() => {}}
       />
     );
-    fireEvent.press(getByLabelText('Open recipe: Salmon with dill'));
-    expect(onOpenDish).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }));
-    expect(onOpen).not.toHaveBeenCalled();
-    fireEvent.press(getByLabelText('Edit Salmon with dill'));
+    expect(queryByLabelText('Open recipe: Salmon with dill')).toBeNull();
+    expect(getAllByLabelText('Edit Salmon with dill').length).toBe(1);
+    fireEvent.press(getAllByLabelText('Edit Salmon with dill')[0]!);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: 'e1' }));
     // Marc's hollow face sits on Monday dinner only, not on the day line.
     expect(getAllByText('M').length).toBe(1);
