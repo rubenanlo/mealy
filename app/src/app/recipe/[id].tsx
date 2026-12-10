@@ -723,13 +723,14 @@ export default function RecipeSheetScreen() {
   }, [familyKey, isNew]);
 
   // My version opens by default; the toggle's Original passes version=original.
+  // Swap the id in place (setParams) rather than router.replace: a replace
+  // pushes a fresh screen, so the recipe visibly opened twice when a plan,
+  // Home card or link pointed at the original (2026-12-10). Other params
+  // (planServings, planFor, lang…) are kept as they are.
   useEffect(() => {
     if (!recipe || isNew || !family || recipe.variant_of) return;
     if (family.customId && family.originalId === recipe.id && versionParam !== 'original') {
-      router.replace({
-        pathname: '/recipe/[id]',
-        params: { id: family.customId, ...(planServingsParam ? { planServings: planServingsParam } : {}) },
-      });
+      router.setParams({ id: family.customId });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [family, recipe?.id]);
