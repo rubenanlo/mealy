@@ -84,7 +84,7 @@ import {
 import { addWeeks, dayDate, weekStart } from "@/lib/plan";
 import { matchesQuickFilters, type QuickFilter } from "@/lib/quick-filters";
 import { supabase } from "@/lib/supabase";
-import { localizedTitle } from "@/lib/translations";
+import { withLocalizedTitles } from "@/lib/translations";
 import {
   fonts,
   fontSize,
@@ -231,14 +231,7 @@ export default function HomeScreen() {
       // Localize titles once at the fetch boundary, then drop the embed so
       // downstream state keeps the plain RecipeListItem shape.
       setHouseholdRecipes(
-        (
-          recipeRows as (RecipeListItem & {
-            recipe_translations?: { locale: string; title: string }[] | null;
-          })[]
-        ).map(({ recipe_translations, ...r }) => ({
-          ...r,
-          title: localizedTitle({ title: r.title, recipe_translations }, locale),
-        })),
+        withLocalizedTitles(recipeRows as RecipeListItem[], locale),
       );
     }
     setFolders(

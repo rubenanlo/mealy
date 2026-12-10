@@ -32,6 +32,23 @@ export function localizedTitle(
   return row.recipe_translations?.find((t) => t.locale === locale)?.title ?? row.title;
 }
 
+type TitleTranslations = { recipe_translations?: { locale: string; title: string }[] | null };
+
+/**
+ * Localize the titles of recipe rows fetched with an embedded
+ * `recipe_translations(locale, title)` select, dropping the embed so the
+ * rows keep their plain shape downstream.
+ */
+export function withLocalizedTitles<T extends { title: string }>(
+  rows: readonly (T & TitleTranslations)[] | null | undefined,
+  locale: Locale
+): T[] {
+  return (rows ?? []).map(({ recipe_translations, ...r }) => ({
+    ...(r as unknown as T),
+    title: localizedTitle({ title: r.title, recipe_translations }, locale),
+  }));
+}
+
 /** Full content for the active locale, falling back to the original. */
 export function localizeContent(
   recipe: RecipeContent,

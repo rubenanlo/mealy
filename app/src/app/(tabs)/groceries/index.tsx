@@ -11,10 +11,10 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { FilterChip, SummaryCard, UndoToast } from '@/components/groceries/parts';
+import { SummaryCard, UndoToast } from '@/components/groceries/parts';
 import { PersonChip, type PersonLike } from '@/components/person-chip';
 import { RecipeImage } from '@/components/recipe-cards';
-import { EmptyState, Eyebrow, Field, Hairline, Loading, Muted, Title } from '@/components/ui';
+import { EmptyState, Eyebrow, Field, FilterChip, Hairline, Loading, Muted, Title } from '@/components/ui';
 import {
   aggregate,
   groupByAisle,
@@ -1009,6 +1009,7 @@ export default function GroceriesScreen() {
                   {filterChips.map((chip) => (
                     <FilterChip
                       key={chip.key}
+                      variant="filled"
                       label={chip.label}
                       selected={errandFilter === chip.key}
                       onPress={() => setErrandFilter(chip.key)}

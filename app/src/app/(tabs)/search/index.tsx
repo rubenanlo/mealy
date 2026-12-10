@@ -1,17 +1,17 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, Pressable, ScrollView, Text, View } from 'react-native';
+import { FlatList, ScrollView, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RecipeRow, type RecipeListItem } from '@/components/recipe-cards';
-import { EmptyState, Field, Hairline, LinkButton, Loading, Muted, Title } from '@/components/ui';
+import { EmptyState, Field, FilterChip, Hairline, LinkButton, Loading, Muted, Title } from '@/components/ui';
 import { useHousehold } from '@/lib/auth';
 import { coreProteins, resolveProteinCategory, type ProteinCategory } from '@/lib/category';
 import { useI18n, type Dict } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
 import { buildSearchIndex, scoreRecipes } from '@/lib/search-text';
 import { localizedTitle } from '@/lib/translations';
-import { fonts, fontSize, minTapTarget, radius, screenPadding, tabBarClearance, useTheme } from '@/lib/theme';
+import { minTapTarget, radius, screenPadding, tabBarClearance, useTheme } from '@/lib/theme';
 import { useCanonicalIndex } from '@/lib/use-canonical';
 
 type MealTypeFilter = 'main' | 'breakfast' | 'dessert' | 'side';
@@ -33,44 +33,6 @@ const FILTERS: { value: Filter; labelKey: keyof Dict['search'] }[] = [
   { value: 'dessert', labelKey: 'filterDessert' },
   { value: 'needs_review', labelKey: 'filterNeedsReview' },
 ];
-
-function FilterChip({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        minHeight: 36,
-        justifyContent: 'center',
-        borderRadius: 999,
-        paddingHorizontal: 14,
-        borderWidth: selected ? 0 : 1,
-        borderColor: colors.border,
-        backgroundColor: selected ? colors.text : pressed ? colors.cardPressed : 'transparent',
-      })}
-    >
-      <Text
-        style={{
-          color: selected ? colors.bg : colors.text,
-          fontSize: fontSize.meta,
-          fontFamily: fonts.uiMedium,
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
 
 export default function SearchScreen() {
   const { colors } = useTheme();

@@ -3,46 +3,6 @@ import { Pressable, Text, View } from 'react-native';
 
 import { fonts, fontSize, minTapTarget, useTheme } from '@/lib/theme';
 
-/** Pill used for the errands person filter ("All · 6", "Marc · 1"). */
-export function FilterChip({
-  label,
-  selected,
-  onPress,
-}: {
-  label: string;
-  selected: boolean;
-  onPress: () => void;
-}) {
-  const { colors } = useTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        height: 36,
-        paddingHorizontal: 14,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: selected ? colors.text : colors.border,
-        backgroundColor: selected ? colors.text : pressed ? colors.cardPressed : colors.card,
-        alignItems: 'center',
-        justifyContent: 'center',
-      })}
-    >
-      <Text
-        style={{
-          color: selected ? colors.bg : colors.text,
-          fontSize: fontSize.meta + 1,
-          fontFamily: fonts.uiMedium,
-        }}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-}
-
 /**
  * Folded summary card: a title, a right-hand count, an optional progress bar
  * and a muted line underneath. The whole card is one button.
