@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Body, Button, Eyebrow, Field, Hairline, Muted, Title } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
 import { minTapTarget, radius, screenPadding, useTheme } from '@/lib/theme';
+import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 
 interface FolderOption {
   id: string;
@@ -100,21 +101,13 @@ export function SaveSheet({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={d.common.close}
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }}
-        onPress={onClose}
-      />
-      <View
-        style={{
-          backgroundColor: colors.bg,
-          borderTopLeftRadius: radius.card * 2,
-          borderTopRightRadius: radius.card * 2,
-          maxHeight: '75%',
-        }}
-      >
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      closeLabel={d.common.close}
+      scrimColor="rgba(0,0,0,0.4)"
+      cardStyle={{ backgroundColor: colors.bg, borderTopLeftRadius: radius.card * 2, borderTopRightRadius: radius.card * 2, maxHeight: '75%' }}
+    >
         <SafeAreaView edges={['bottom']}>
           <ScrollView
             contentContainerStyle={{ padding: screenPadding, gap: 12 }}
@@ -180,7 +173,6 @@ export function SaveSheet({
             {error ? <Body style={{ color: colors.danger }}>{error}</Body> : null}
           </ScrollView>
         </SafeAreaView>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }

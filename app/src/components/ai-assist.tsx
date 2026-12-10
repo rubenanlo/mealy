@@ -25,6 +25,7 @@ import {
   type AiEditResult,
   type AiRecipeContext,
 } from '@/lib/worker';
+import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 
 // ---------------------------------------------------------------------------
 // Shared chat chrome
@@ -659,29 +660,16 @@ function BottomSheet({ visible, onClose, children }: { visible: boolean; onClose
   const { d } = useI18n();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={d.assist.close}
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}
-        onPress={onClose}
-      />
-      <View
-        style={{
-          backgroundColor: colors.bg,
-          paddingHorizontal: screenPadding,
-          paddingTop: 10,
-          paddingBottom: insets.bottom + 20,
-          borderTopLeftRadius: 20,
-          borderTopRightRadius: 20,
-          gap: 12,
-          maxHeight: '88%',
-        }}
-      >
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      closeLabel={d.assist.close}
+      scrimColor="rgba(0,0,0,0.45)"
+      cardStyle={{ backgroundColor: colors.bg, paddingHorizontal: screenPadding, paddingTop: 10, paddingBottom: insets.bottom + 20, borderTopLeftRadius: 20, borderTopRightRadius: 20, gap: 12, maxHeight: '88%' }}
+    >
         <View style={{ alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: colors.border }} />
         {children}
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 

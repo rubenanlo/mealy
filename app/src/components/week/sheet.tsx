@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 import { useI18n } from '@/lib/i18n';
 import { fonts, fontSize, radius, screenPadding, useTheme } from '@/lib/theme';
 
@@ -33,66 +34,56 @@ export function WeekSheet({
   const { d } = useI18n();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1, justifyContent: 'flex-end' }}
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      closeLabel={d.common.close}
+      cardStyle={{
+        backgroundColor: colors.bg,
+        borderTopLeftRadius: radius.card * 2,
+        borderTopRightRadius: radius.card * 2,
+        maxHeight: '90%',
+        height: tall ? '90%' : undefined,
+        paddingBottom: Math.max(insets.bottom, 16),
+      }}
+    >
+      <View style={{ alignItems: 'center', paddingTop: 10 }}>
+        <View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: colors.border }} />
+      </View>
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          paddingHorizontal: screenPadding,
+          paddingTop: 10,
+          paddingBottom: 6,
+        }}
       >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={d.common.close}
-          onPress={onClose}
-          style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(18,18,18,0.38)' }}
-        />
-        <View
-          style={{
-            backgroundColor: colors.bg,
-            borderTopLeftRadius: radius.card * 2,
-            borderTopRightRadius: radius.card * 2,
-            maxHeight: '90%',
-            height: tall ? '90%' : undefined,
-            paddingBottom: Math.max(insets.bottom, 16),
-          }}
-        >
-          <View style={{ alignItems: 'center', paddingTop: 10 }}>
-            <View style={{ width: 40, height: 5, borderRadius: 3, backgroundColor: colors.border }} />
-          </View>
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 10,
-              paddingHorizontal: screenPadding,
-              paddingTop: 10,
-              paddingBottom: 6,
-            }}
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text
+            accessibilityRole="header"
+            style={{ color: colors.text, fontFamily: fonts.display, fontSize: 21 }}
           >
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text
-                accessibilityRole="header"
-                style={{ color: colors.text, fontFamily: fonts.display, fontSize: 21 }}
-              >
-                {title}
-              </Text>
-              {subtitle ? (
-                <Text style={{ color: colors.textMuted, fontFamily: fonts.ui, fontSize: fontSize.small }}>
-                  {subtitle}
-                </Text>
-              ) : null}
-            </View>
-            {headerRight}
-          </View>
-          <ScrollView
-            style={{ flexGrow: tall ? 1 : 0 }}
-            contentContainerStyle={{ paddingHorizontal: screenPadding, paddingTop: 8, paddingBottom: 12, gap: 14 }}
-            keyboardShouldPersistTaps="handled"
-          >
-            {children}
-          </ScrollView>
-          {footer ? <View style={{ paddingHorizontal: screenPadding, paddingTop: 8, gap: 10 }}>{footer}</View> : null}
+            {title}
+          </Text>
+          {subtitle ? (
+            <Text style={{ color: colors.textMuted, fontFamily: fonts.ui, fontSize: fontSize.small }}>
+              {subtitle}
+            </Text>
+          ) : null}
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        {headerRight}
+      </View>
+      <ScrollView
+        style={{ flexGrow: tall ? 1 : 0 }}
+        contentContainerStyle={{ paddingHorizontal: screenPadding, paddingTop: 8, paddingBottom: 12, gap: 14 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        {children}
+      </ScrollView>
+      {footer ? <View style={{ paddingHorizontal: screenPadding, paddingTop: 8, gap: 10 }}>{footer}</View> : null}
+    </BottomSheetModal>
   );
 }
 

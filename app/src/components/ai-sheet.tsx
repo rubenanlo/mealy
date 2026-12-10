@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Modal, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useI18n } from '@/lib/i18n';
 import { fonts, fontSize, minTapTarget, radius, screenPadding, useTheme } from '@/lib/theme';
+import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 
 /** ✦ button overlaid on the recipe hero (top-left, clear of the bookmark chip). */
 export function AiButton({ onPress, style }: { onPress: () => void; style?: object }) {
@@ -127,24 +128,13 @@ export function AiActionsSheet({
   const { d } = useI18n();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={d.ai.closeA11y}
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}
-        onPress={onClose}
-      />
-      <View
-        style={{
-          backgroundColor: colors.bg,
-          paddingHorizontal: screenPadding,
-          paddingTop: 10,
-          paddingBottom: insets.bottom + 20,
-          borderTopLeftRadius: 20,
-          borderTopRightRadius: 20,
-          gap: 4,
-        }}
-      >
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      closeLabel={d.ai.closeA11y}
+      scrimColor="rgba(0,0,0,0.45)"
+      cardStyle={{ backgroundColor: colors.bg, paddingHorizontal: screenPadding, paddingTop: 10, paddingBottom: insets.bottom + 20, borderTopLeftRadius: 20, borderTopRightRadius: 20, gap: 4 }}
+    >
         <View
           style={{
             alignSelf: 'center',
@@ -186,8 +176,7 @@ export function AiActionsSheet({
           hint={hasFodmapWork ? d.ai.lowFodmapOptionHint : d.ai.alreadyLowHint}
           onPress={onLowFodmap}
         />
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 

@@ -1654,7 +1654,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
       <Modal
         visible={swapEntry !== null || chainAsk !== null}
         transparent
-        animationType="slide"
+        animationType="fade"
         onRequestClose={() => {
           setSwapEntry(null);
           setChainAsk(null);

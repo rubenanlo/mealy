@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Modal, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { PersonLike } from '@/components/person-chip';
@@ -7,6 +7,7 @@ import { Eyebrow, Muted, Title } from '@/components/ui';
 import { fmt, useI18n } from '@/lib/i18n';
 import { awayIds, type MealSlot, type PlanAbsence } from '@/lib/plan';
 import { fonts, fontSize, minTapTarget, radius, screenPadding, useTheme } from '@/lib/theme';
+import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 
 /**
  * "Who eats away?" — set per-meal absences for one day BEFORE dishes are
@@ -42,20 +43,13 @@ export function AwaySheet({
   const slotLabel = (slot: MealSlot) => (slot === 'lunch' ? d.common.lunch : d.common.dinner);
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={d.common.close}
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }}
-        onPress={onClose}
-      />
-      <View
-        style={{
-          backgroundColor: colors.bg,
-          borderTopLeftRadius: radius.card * 2,
-          borderTopRightRadius: radius.card * 2,
-        }}
-      >
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      closeLabel={d.common.close}
+      scrimColor="rgba(0,0,0,0.4)"
+      cardStyle={{ backgroundColor: colors.bg, borderTopLeftRadius: radius.card * 2, borderTopRightRadius: radius.card * 2 }}
+    >
         <SafeAreaView edges={['bottom']}>
           <View style={{ padding: screenPadding, gap: 14 }}>
             <View style={{ gap: 2 }}>
@@ -125,7 +119,6 @@ export function AwaySheet({
             {eaters.length === 0 ? <Eyebrow>{d.plan.wholeHousehold}</Eyebrow> : null}
           </View>
         </SafeAreaView>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
