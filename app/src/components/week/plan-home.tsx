@@ -451,7 +451,6 @@ export function PlanHome() {
             <UpNextCarousel
               cells={upcoming}
               onOpenRecipe={openRecipe}
-              onPressCell={(cell) => openWeek(cell.weekIso ?? currentWeek)}
               onPlanMore={() => openWeek(upcoming.at(-1)?.weekIso ?? currentWeek)}
             />
 
