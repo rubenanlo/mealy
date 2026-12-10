@@ -205,6 +205,10 @@ describe('planRows', () => {
       cook_part: true,
       instructions: 'patates per la truita · croquetes, pernil',
     });
+    // Marc's own dish keeps its own cook: her part is for the main dish.
+    expect(week.entries[2]).toMatchObject({ assigned_cook: 'family', cook_part: false, instructions: null });
+    const [whole] = planRows([base({ extras: [{ dish: { phrase: 'g', title: 'Galettes', recipeId: null, fromMemory: false }, personIds: ['m'], label: null }], employeeWhole: true })], eaterIds);
+    expect(whole.entries.map((e) => e.assigned_cook)).toEqual(['employee', 'employee']);
   });
 
   it('keeps the whole household as [] when nobody is away, and splits weeks', () => {

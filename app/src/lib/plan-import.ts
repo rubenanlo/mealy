@@ -429,6 +429,10 @@ export function planRows(drafts: readonly DraftMeal[], eaterIds: readonly string
         instructions: null,
       });
     }
+    // Each dish has its own cook (meal sheet design D): the employee's part
+    // belongs to the main dish, so another person's dish stays with the family
+    // unless she cooks the whole meal.
+    const extraCook: CookType = draft.employeeWhole ? 'employee' : 'family';
     for (const extra of draft.extras) {
       if (extra.personIds.length === 0) continue;
       rows.entries.push({
@@ -437,7 +441,7 @@ export function planRows(drafts: readonly DraftMeal[], eaterIds: readonly string
         ...dishRow(extra.dish),
         person_ids: extra.personIds.filter((id) => !away.includes(id)),
         guest_count: 0,
-        assigned_cook: cook,
+        assigned_cook: extraCook,
         position: position++,
         cook_part: false,
         instructions: null,
