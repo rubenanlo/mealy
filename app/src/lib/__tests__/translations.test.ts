@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 
 import {
+  missingTranslationLocales,
   isUsableTranslation,
   languageOptions,
   localizeContent,
@@ -232,5 +233,17 @@ describe('withLocalizedTitles', () => {
 
   it('treats a missing result as an empty list', () => {
     expect(withLocalizedTitles(null, 'es')).toEqual([]);
+  });
+});
+
+describe('missingTranslationLocales', () => {
+  it('lists supported locales without a usable row, never the source', () => {
+    expect(missingTranslationLocales('en', ['es', 'it'])).toEqual(['fr']);
+    expect(missingTranslationLocales('ca', ['en', 'es', 'fr', 'it'])).toEqual([]);
+    expect(missingTranslationLocales('fr', [])).toEqual(['en', 'es', 'it']);
+  });
+
+  it('is empty while the source language is unknown', () => {
+    expect(missingTranslationLocales(null, [])).toEqual([]);
   });
 });

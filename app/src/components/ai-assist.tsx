@@ -351,7 +351,7 @@ export interface EditChatProps {
 export function EditChatSheet(props: EditChatProps) {
   const { visible, base } = props;
   const { colors } = useTheme();
-  const { d } = useI18n();
+  const { d, locale } = useI18n();
   const [turns, setTurns] = useState<EditTurn[]>([]);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
@@ -386,7 +386,7 @@ export function EditChatSheet(props: EditChatProps) {
           : []
     );
     setTurns((prev) => [...prev, { kind: 'user', text: request }]);
-    const result = await aiEditRecipe(current, request, history);
+    const result = await aiEditRecipe(current, request, history, { uiLanguage: locale });
     setTurns((prev) => [...prev, result ? { kind: 'proposal', result } : { kind: 'error', request }]);
     loadingRef.current = false;
     setLoading(false);
@@ -535,7 +535,7 @@ export function AskChatSheet({
   onClose: () => void;
 }) {
   const { colors } = useTheme();
-  const { d } = useI18n();
+  const { d, locale } = useI18n();
   const [turns, setTurns] = useState<AskTurn[]>([]);
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
@@ -559,7 +559,7 @@ export function AskChatSheet({
       t.kind === 'user' ? [{ role: 'user', text: t.text }] : t.kind === 'answer' ? [{ role: 'assistant', text: t.text }] : []
     );
     setTurns((prev) => [...prev, { kind: 'user', text: question }]);
-    const reply = await aiAskRecipe(recipe, question, history);
+    const reply = await aiAskRecipe(recipe, question, history, { uiLanguage: locale });
     setTurns((prev) => [
       ...prev,
       reply ? { kind: 'answer', text: reply.answer, suggestion: reply.suggested_change.trim() } : { kind: 'error', question },

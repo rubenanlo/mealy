@@ -74,7 +74,7 @@ describe('EditChatSheet', () => {
     fireEvent.changeText(screen.getByLabelText('What would you like to change?'), 'add chorizo');
     fireEvent.press(screen.getByLabelText('Send'));
     await waitFor(() => expect(screen.getByText('Chorizo goes in first.')).toBeTruthy());
-    expect(mockEdit).toHaveBeenCalledWith(soup, 'add chorizo', []);
+    expect(mockEdit).toHaveBeenCalledWith(soup, 'add chorizo', [], { uiLanguage: 'en' });
     expect(screen.getByText('150 g chorizo')).toBeTruthy();
     expect(screen.getByText('Step 1 · changed')).toBeTruthy();
     expect(screen.queryByText('Step 2 · changed')).toBeNull();

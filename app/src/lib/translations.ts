@@ -138,6 +138,17 @@ export function translationPending(
   return recipeLanguage !== locale;
 }
 
+/**
+ * Supported locales a recipe should have a translation for but doesn't
+ * (missing or stale). Empty while the source language is unknown. Lets the
+ * recipe page heal gaps, e.g. after a wrong source language was corrected.
+ */
+export function missingTranslationLocales(recipeLanguage: string | null, usableLocales: string[]): Locale[] {
+  if (!recipeLanguage) return [];
+  const usable = new Set(usableLocales);
+  return LOCALES.map((l) => l.code).filter((code) => code !== recipeLanguage && !usable.has(code));
+}
+
 /** Fire-and-forget: never blocks UX; failures leave the original displayed. */
 export function queueRecipeTranslation(recipeId: string, content: RecipeContent): void {
   void translateAndStore(recipeId, content).catch(() => {});

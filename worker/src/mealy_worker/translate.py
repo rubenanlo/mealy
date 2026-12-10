@@ -12,6 +12,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from . import structure
+from .language import detect_language, recipe_text
 from .models import Ingredient
 from .structure import MODEL, _tool_input
 
@@ -55,9 +56,10 @@ _TRANSLATE_TOOL = {
 }
 
 
-def _request_text(request: TranslateRequest, targets: list[str]) -> str:
+def _request_text(request: TranslateRequest, source: str, targets: list[str]) -> str:
     lines = [
-        f"Recipe: {request.title} (stated language: {request.language or 'unknown'})",
+        f"Recipe: {request.title} (likely source language: {source or 'unknown'}; "
+        "check it against the steps, the title may name a foreign dish)",
         f"Target languages: {', '.join(targets)}",
         "Ingredients:",
     ]
@@ -75,9 +77,7 @@ def _normalize(language: str | None) -> str:
     return (language or "")[:2].lower()
 
 
-async def translate_recipe(request: TranslateRequest) -> TranslateResponse:
-    stated = _normalize(request.language)
-    targets = [loc for loc in SUPPORTED_LOCALES if loc != stated]
+async def _call(request: TranslateRequest, source: str, targets: list[str]) -> TranslateResponse:
     # Looked up through the module so tests can monkeypatch structure.get_anthropic_client.
     client = structure.get_anthropic_client()
     response = await client.messages.create(
@@ -87,13 +87,47 @@ async def translate_recipe(request: TranslateRequest) -> TranslateResponse:
         tools=[_TRANSLATE_TOOL],
         tool_choice={"type": "tool", "name": "emit_translations"},
         messages=[
-            {"role": "user", "content": [{"type": "text", "text": _request_text(request, targets)}]}
+            {
+                "role": "user",
+                "content": [{"type": "text", "text": _request_text(request, source, targets)}],
+            }
         ],
     )
-    result = TranslateResponse.model_validate(_tool_input(response))
-    result.source_language = _normalize(result.source_language) or stated or "fr"
+    return TranslateResponse.model_validate(_tool_input(response))
+
+
+def _is_copy(content: TranslatedContent, request: TranslateRequest) -> bool:
+    """A "translation" that repeats the source steps word for word."""
+    return bool(request.steps) and [s.strip() for s in content.steps] == [
+        s.strip() for s in request.steps
+    ]
+
+
+async def translate_recipe(request: TranslateRequest) -> TranslateResponse:
+    stated = _normalize(request.language)
+    # The stored language can be a bad default (a site without inLanguage used
+    # to come in as "fr"), and the model tends to echo what it is told, so the
+    # text itself decides whenever it is clear enough.
+    detected = detect_language(recipe_text(request.title, request.ingredients, request.steps))
+    source = detected or stated
+    targets = [loc for loc in SUPPORTED_LOCALES if loc != source]
+    result = await _call(request, source, targets)
+    reported = _normalize(result.source_language)
+    if not detected:
+        # A target the model only copied is the real source language.
+        copied = [loc for loc, c in result.translations.items() if _is_copy(c, request)]
+        source = copied[0] if len(copied) == 1 else (reported or stated or "fr")
+    result.source_language = source
     # Never keep a translation for the source language itself.
-    result.translations.pop(result.source_language, None)
+    result.translations.pop(source, None)
+    missing = [
+        loc for loc in SUPPORTED_LOCALES if loc != source and loc not in result.translations
+    ]
+    if missing:
+        extra = await _call(request, source, missing)
+        for loc in missing:
+            if loc in extra.translations:
+                result.translations[loc] = extra.translations[loc]
     # Fidelity guard: identical ingredient and step counts, or the reply is refused.
     for locale, content in result.translations.items():
         if len(content.ingredients) != len(request.ingredients) or len(content.steps) != len(

@@ -117,3 +117,33 @@ async def test_units_empty_skips_model(monkeypatch):
     monkeypatch.setattr(structure, "get_anthropic_client", boom)
     reply = await assist.estimate_units(assist.UnitsRequest(target="metric", lines=[]))
     assert reply.lines == []
+
+
+def _prompt(fake) -> str:
+    return fake.calls[0]["messages"][0]["content"][0]["text"]
+
+
+async def test_edit_summary_follows_the_cooks_language_not_the_recipes(monkeypatch):
+    # A French-labelled recipe, an English request: the summary must be English.
+    fake = FakeClient({"summary": "ok", "ingredients": [], "steps": []})
+    monkeypatch.setattr(structure, "get_anthropic_client", lambda: fake)
+    await assist.edit_recipe(
+        assist.EditRequest(**SOUP, request="Change onions for something fodmap friendly", ui_language="es")
+    )
+    assert "Write `summary` in English" in _prompt(fake)
+
+
+async def test_unclear_message_falls_back_to_settings_language(monkeypatch):
+    fake = FakeClient({"answer": "Sí."})
+    monkeypatch.setattr(structure, "get_anthropic_client", lambda: fake)
+    await assist.ask_recipe(assist.AskRequest(**SOUP, question="Gnocchi?", ui_language="es"))
+    assert "Write `answer` in Spanish" in _prompt(fake)
+
+
+async def test_forced_reply_language_wins(monkeypatch):
+    fake = FakeClient({"summary": "ok", "ingredients": [], "steps": []})
+    monkeypatch.setattr(structure, "get_anthropic_client", lambda: fake)
+    await assist.edit_recipe(
+        assist.EditRequest(**SOUP, request="Make this recipe low-FODMAP with these swaps", reply_language="it")
+    )
+    assert "Write `summary` in Italian" in _prompt(fake)

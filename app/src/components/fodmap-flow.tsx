@@ -63,7 +63,7 @@ export interface FodmapFlowProps {
 export function FodmapFlowSheet(props: FodmapFlowProps) {
   const { visible, recipe, check, entries } = props;
   const { colors } = useTheme();
-  const { d } = useI18n();
+  const { d, locale } = useI18n();
   const t = d.fodmapCheck;
   const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
@@ -212,7 +212,8 @@ export function FodmapFlowSheet(props: FodmapFlowProps) {
       'Make this recipe low-FODMAP with exactly these ingredient swaps, and rewrite only the steps that ' +
       'mention the swapped ingredients so they use the replacements. Change nothing else.\n' +
       lines.join('\n');
-    const reply = await aiEditRecipe(recipe, request);
+    // The request is the app's own English; the explanation follows Settings.
+    const reply = await aiEditRecipe(recipe, request, [], { replyLanguage: locale });
     setEditLoading(false);
     if (!reply) setEditFailed(true);
     else setEdit(reply);

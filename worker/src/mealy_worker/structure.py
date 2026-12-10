@@ -19,6 +19,7 @@ from typing import Any
 import anthropic
 
 from .ingredients import parse_ingredient_line
+from .language import detect_language
 from .models import CanonicalRecipe, Verbatim
 
 MODEL = "claude-haiku-4-5"
@@ -148,9 +149,15 @@ def recipe_from_json_ld(json_ld: dict | None) -> CanonicalRecipe | None:
     if not raw_ingredients or not steps:
         return None
     nutrition = json_ld.get("nutrition")
+    title = str(json_ld.get("name") or "").strip()
+    raw_lines = [str(line) for line in raw_ingredients]
+    # Many sites (NYT Cooking among them) omit inLanguage: read it off the
+    # text rather than assuming French.
+    stated = str(json_ld.get("inLanguage") or "")[:2].lower()
+    language = stated or detect_language(" ".join([*steps, *raw_lines, title])) or "fr"
     return CanonicalRecipe(
-        title=str(json_ld.get("name") or "").strip() or "Recette sans titre",
-        language=str(json_ld.get("inLanguage") or "fr")[:5],
+        title=title or "Recette sans titre",
+        language=language,
         servings=_servings(json_ld.get("recipeYield")),
         prep_minutes=_iso_minutes(json_ld.get("prepTime")),
         cook_minutes=_iso_minutes(json_ld.get("cookTime")),
@@ -160,7 +167,7 @@ def recipe_from_json_ld(json_ld: dict | None) -> CanonicalRecipe | None:
             else (str(json_ld["recipeCategory"]) if json_ld.get("recipeCategory") else None)
         ),
         tags=_tags(json_ld.get("keywords")),
-        ingredients=[parse_ingredient_line(str(line)) for line in raw_ingredients],
+        ingredients=[parse_ingredient_line(line) for line in raw_lines],
         steps=steps,
         nutrition=nutrition if isinstance(nutrition, dict) else None,
         confidence=1.0,

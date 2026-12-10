@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from . import structure
+from .language import detect_message_language
 from .models import Ingredient
 from .structure import MODEL, _tool_input
 
@@ -31,6 +32,32 @@ class RecipeContext(BaseModel):
     servings: int | None = None
     ingredients: list[Ingredient]
     steps: list[str]
+    # The app's Settings language: the fallback for the reply's language.
+    ui_language: str | None = None
+    # Forces the reply's language (requests the app writes itself).
+    reply_language: str | None = None
+
+
+_LANGUAGE_NAMES = {"en": "English", "es": "Spanish", "fr": "French", "it": "Italian", "ca": "Catalan"}
+
+
+def _reply_language(recipe: RecipeContext, message: str) -> str | None:
+    """The cook's own language wins over the recipe's: forced, else the
+    language they typed, else their Settings language."""
+    code = (
+        (recipe.reply_language or "")[:2].lower()
+        or detect_message_language(message)
+        or (recipe.ui_language or "")[:2].lower()
+    )
+    return code or None
+
+
+def _reply_language_line(recipe: RecipeContext, message: str, what: str) -> str:
+    code = _reply_language(recipe, message)
+    if not code:
+        return f"\nWrite {what} in the language the cook wrote in, not the recipe's language."
+    name = _LANGUAGE_NAMES.get(code, code)
+    return f"\nWrite {what} in {name}, whatever language the recipe is in."
 
 
 def _recipe_block(recipe: RecipeContext) -> str:
@@ -126,6 +153,7 @@ async def edit_recipe(request: EditRequest) -> EditResponse:
         _recipe_block(request)
         + _history_block(request.history)
         + f"\nThe cook asks: {request.request}"
+        + _reply_language_line(request, request.request, "`summary`")
     )
     reply = EditResponse.model_validate(await _call(EDIT_SYSTEM, _EDIT_TOOL, text, max_tokens=8192))
     return _normalise_edit(request, reply)
@@ -197,6 +225,7 @@ async def ask_recipe(request: AskRequest) -> AskResponse:
         _recipe_block(request)
         + _history_block(request.history)
         + f"\nThe cook asks: {request.question}"
+        + _reply_language_line(request, request.question, "`answer`")
     )
     return AskResponse.model_validate(await _call(ASK_SYSTEM, _ASK_TOOL, text, max_tokens=1024))
 

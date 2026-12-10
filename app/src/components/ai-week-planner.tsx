@@ -833,7 +833,9 @@ export function AiWeekPlanner(props: {
           ingredients: (data.ingredients as IngredientRow[]) ?? [],
           steps: (data.steps as string[]) ?? [],
         },
-        fmt(t.suggestQuestion, { language })
+        fmt(t.suggestQuestion, { language }),
+        [],
+        { replyLanguage: locale }
       );
       if (reply?.answer) {
         setNotes((m) => new Map(m).set(row.id, reply.answer.trim()));
