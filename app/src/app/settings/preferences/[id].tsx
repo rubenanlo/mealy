@@ -13,6 +13,7 @@ import {
   type DietProfile,
   type FodmapMode,
 } from '@/lib/diet';
+import { markPersonsChanged } from '@/lib/household-data';
 import { useI18n } from '@/lib/i18n';
 import { backOr } from '@/lib/nav';
 import { supabase } from '@/lib/supabase';
@@ -29,6 +30,8 @@ export default function PersonPreferencesScreen() {
   const { colors } = useTheme();
   const { d } = useI18n();
   const router = useRouter();
+  // Lists showing people (week page, library) refetch once this screen closes.
+  useEffect(() => () => markPersonsChanged(), []);
 
   const [name, setName] = useState('');
   const [isEmployee, setIsEmployee] = useState(false);

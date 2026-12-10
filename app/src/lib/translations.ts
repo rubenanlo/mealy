@@ -1,3 +1,4 @@
+import { markRecipesChanged } from '@/lib/household-data';
 import { LOCALES, type Locale } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
 import type { IngredientRow } from '@/lib/worker';
@@ -113,6 +114,8 @@ export async function translateAndStore(recipeId: string, content: RecipeContent
     .from('recipe_translations')
     .upsert(rows, { onConflict: 'recipe_id,locale' });
   if (error) return false;
+  // Library and search show translated titles from the shared cache.
+  markRecipesChanged();
 
   const detected = reply.source_language;
   if (detected && detected !== content.language) {

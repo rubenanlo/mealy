@@ -1,14 +1,14 @@
-import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { FlatList, ScrollView, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RecipeRow, type RecipeListItem } from '@/components/recipe-cards';
 import { EmptyState, Field, FilterChip, Hairline, LinkButton, Loading, Muted, Title } from '@/components/ui';
 import { useHousehold } from '@/lib/auth';
+import { useHouseholdRecipes, useRefetchOnFocus } from '@/lib/household-data';
 import { coreProteins, resolveProteinCategory, type ProteinCategory } from '@/lib/category';
 import { useI18n, type Dict } from '@/lib/i18n';
-import { supabase } from '@/lib/supabase';
 import { buildSearchIndex, scoreRecipes } from '@/lib/search-text';
 import { localizedTitle } from '@/lib/translations';
 import { minTapTarget, radius, screenPadding, tabBarClearance, useTheme } from '@/lib/theme';
@@ -41,58 +41,33 @@ export default function SearchScreen() {
   const insets = useSafeAreaInsets();
   const { householdId } = useHousehold();
 
-  const [recipes, setRecipes] = useState<
-    (RecipeListItem & { searchTitles: string[]; searchIngredients: string[] })[]
-  >([]);
-  const [loaded, setLoaded] = useState(false);
+  const recipesQuery = useHouseholdRecipes(householdId);
+  useRefetchOnFocus(recipesQuery);
+  const loaded = recipesQuery.data !== undefined;
+  // Localize the display title, but keep every language variant around so
+  // the query matches any of them. Low-FODMAP versions live under their
+  // original (toggle on the recipe page).
+  const recipes: (RecipeListItem & { searchTitles: string[]; searchIngredients: string[] })[] =
+    useMemo(
+      () =>
+        (recipesQuery.data ?? [])
+          .filter((r) => r.variant_of === null)
+          .map(({ recipe_translations, dish_type: _dishType, variant_of: _variantOf, ...r }) => ({
+            ...r,
+            title: localizedTitle({ title: r.title, recipe_translations }, locale),
+            searchTitles: [r.title, ...(recipe_translations ?? []).map((t) => t.title)],
+            searchIngredients: [
+              ...(r.ingredients ?? []),
+              ...(recipe_translations ?? []).flatMap((t) => t.ingredients ?? []),
+            ]
+              .map((i) => i?.name ?? '')
+              .filter(Boolean),
+          })),
+      [recipesQuery.data, locale]
+    );
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const index = useCanonicalIndex();
-
-  useFocusEffect(
-    useCallback(() => {
-      let cancelled = false;
-      supabase
-        .from('recipes')
-        .select(
-          'id, title, tags, needs_review, cover_image_path, servings, prep_minutes, cook_minutes, ingredients, fodmap_override, meal_type, recipe_translations(locale, title, ingredients)'
-        )
-        .eq('household_id', householdId)
-        // Low-FODMAP versions live under their original (toggle on the recipe page).
-        .is('variant_of', null)
-        .order('created_at', { ascending: false })
-        .then(({ data }) => {
-          if (cancelled) return;
-          if (data) {
-            // Localize the display title at the fetch boundary, but keep every
-            // language variant around so the query matches any of them.
-            setRecipes(
-              (
-                data as (RecipeListItem & {
-                  recipe_translations?:
-                    | { locale: string; title: string; ingredients?: { name?: string }[] | null }[]
-                    | null;
-                })[]
-              ).map(({ recipe_translations, ...r }) => ({
-                ...r,
-                title: localizedTitle({ title: r.title, recipe_translations }, locale),
-                searchTitles: [r.title, ...(recipe_translations ?? []).map((t) => t.title)],
-                searchIngredients: [
-                  ...(r.ingredients ?? []),
-                  ...(recipe_translations ?? []).flatMap((t) => t.ingredients ?? []),
-                ]
-                  .map((i) => i?.name ?? '')
-                  .filter(Boolean),
-              }))
-            );
-          }
-          setLoaded(true);
-        });
-      return () => {
-        cancelled = true;
-      };
-    }, [householdId, locale])
-  );
 
   // Every language variant of titles + ingredient names, so a query in any
   // language (or with a typo) finds the recipe regardless of the app locale.

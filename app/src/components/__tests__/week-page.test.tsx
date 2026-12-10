@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -24,7 +25,7 @@ jest.mock('@/lib/supabase', () => {
   const builder = (table: string) => {
     const rows = table === 'persons' ? persons : [];
     const q: Record<string, unknown> = {};
-    for (const m of ['select', 'eq', 'in', 'gte', 'order', 'update', 'delete', 'insert', 'upsert']) q[m] = () => q;
+    for (const m of ['select', 'eq', 'in', 'gte', 'not', 'order', 'range', 'update', 'delete', 'insert', 'upsert']) q[m] = () => q;
     q.maybeSingle = () => Promise.resolve({ data: null, error: null });
     q.single = () => Promise.resolve({ data: null, error: null });
     q.then = (resolve: (v: unknown) => void) => resolve({ data: rows, error: null });
@@ -43,11 +44,13 @@ describe('WeekPage', () => {
 
   it('renders chips, progress and empty meals for an empty week', async () => {
     const { getByText, getAllByText, getByLabelText } = render(
-      <SafeAreaProvider initialMetrics={metrics}>
-        <ThemeProvider>
-          <WeekPage />
-        </ThemeProvider>
-      </SafeAreaProvider>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
+        <SafeAreaProvider initialMetrics={metrics}>
+          <ThemeProvider>
+            <WeekPage />
+          </ThemeProvider>
+        </SafeAreaProvider>
+      </QueryClientProvider>
     );
     // The header names the week being planned.
     expect(getByText('THIS WEEK')).toBeTruthy();

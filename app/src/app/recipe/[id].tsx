@@ -52,6 +52,7 @@ import {
 import { useAuth, useHousehold } from '@/lib/auth';
 import type { CanonicalIngredient, FodmapTier } from '@/lib/canonical';
 import { confirmDestructive, notify } from '@/lib/confirm';
+import { markRecipesChanged } from '@/lib/household-data';
 import { invalidateLists } from '@/lib/list-refresh';
 import { backOr } from '@/lib/nav';
 import { recordRecentlyViewed } from '@/lib/recently-viewed';
@@ -390,6 +391,23 @@ function TierDot({ tier }: { tier: FodmapTier }) {
   );
 }
 
+/** The recipe fields that list screens show, as a comparable string. */
+function listSnapshot(r: RecipeDetail): string {
+  return JSON.stringify([
+    r.title,
+    r.tags,
+    r.needs_review,
+    r.cover_image_path,
+    r.servings,
+    r.prep_minutes,
+    r.cook_minutes,
+    r.ingredients,
+    r.fodmap_override,
+    r.meal_type,
+    r.dish_type,
+  ]);
+}
+
 export default function RecipeSheetScreen() {
   const {
     id,
@@ -443,6 +461,8 @@ export default function RecipeSheetScreen() {
   // unless the user finalized it (Done / assigned to a slot).
   const finalizedRef = useRef(false);
   const recipeRef = useRef<RecipeDetail | null>(null);
+  /** List-visible fields as first loaded; compared on leave (shared cache). */
+  const listSnapshotRef = useRef<string | null>(null);
 
   const [recipe, setRecipe] = useState<RecipeDetail | null>(null);
   /** Every translation row of this recipe (one per supported locale). */
@@ -706,6 +726,7 @@ export default function RecipeSheetScreen() {
 
   useEffect(() => {
     recipeRef.current = recipe;
+    if (recipe && listSnapshotRef.current === null) listSnapshotRef.current = listSnapshot(recipe);
   }, [recipe]);
 
   // Original ↔ low-FODMAP version ids for the toggle under the title.
@@ -768,7 +789,10 @@ export default function RecipeSheetScreen() {
       const r = recipeRef.current;
       if (isNew && !finalizedRef.current && r && isRecipeUntouched(r)) {
         // .then() is what fires the request — lazy builder.
-        supabase.from('recipes').delete().eq('id', r.id).then(() => {});
+        supabase.from('recipes').delete().eq('id', r.id).then(() => markRecipesChanged());
+      } else if (isNew || (r && listSnapshotRef.current !== null && listSnapshot(r) !== listSnapshotRef.current)) {
+        // Something the library, search or week page shows changed here.
+        markRecipesChanged();
       }
     };
   }, [isNew]);
