@@ -9,7 +9,6 @@ import {
   Animated,
   Easing,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -118,6 +117,7 @@ import {
   type SourceKind,
   type Verbatim,
 } from '@/lib/worker';
+import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 
 interface RecipeDetail {
   id: string;
@@ -2208,18 +2208,12 @@ export default function RecipeSheetScreen() {
         }}
       />
 
-      <Modal visible={detailsOpen} transparent animationType="fade" onRequestClose={() => setDetailsOpen(false)}>
-        <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }} onPress={() => setDetailsOpen(false)} />
-        <View
-          style={{
-            backgroundColor: colors.bg,
-            padding: screenPadding,
-            paddingBottom: insets.bottom + 16,
-            gap: 12,
-            borderTopLeftRadius: 16,
-            borderTopRightRadius: 16,
-          }}
-        >
+      <BottomSheetModal
+        visible={detailsOpen}
+        onClose={() => setDetailsOpen(false)}
+        scrimColor="rgba(0,0,0,0.45)"
+        cardStyle={{ backgroundColor: colors.bg, padding: screenPadding, paddingBottom: insets.bottom + 16, gap: 12, borderTopLeftRadius: 16, borderTopRightRadius: 16 }}
+      >
           <Eyebrow>{d.recipe.servings}</Eyebrow>
           <Field
             value={details.servings}
@@ -2240,29 +2234,14 @@ export default function RecipeSheetScreen() {
           />
           <Button label={d.common.save} onPress={() => void saveDetails()} />
           <Button label={d.common.cancel} kind="secondary" onPress={() => setDetailsOpen(false)} />
-        </View>
-      </Modal>
+      </BottomSheetModal>
 
-      <Modal
+      <BottomSheetModal
         visible={coverMenuOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCoverMenuOpen(false)}
+        onClose={() => setCoverMenuOpen(false)}
+        scrimColor="rgba(0,0,0,0.45)"
+        cardStyle={{ backgroundColor: colors.bg, padding: screenPadding, paddingBottom: insets.bottom + 16, gap: 12, borderTopLeftRadius: 16, borderTopRightRadius: 16 }}
       >
-        <Pressable
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}
-          onPress={() => setCoverMenuOpen(false)}
-        />
-        <View
-          style={{
-            backgroundColor: colors.bg,
-            padding: screenPadding,
-            paddingBottom: insets.bottom + 16,
-            gap: 12,
-            borderTopLeftRadius: 16,
-            borderTopRightRadius: 16,
-          }}
-        >
           <Eyebrow>{d.recipe.coverImage}</Eyebrow>
           {heroPath ? (
             <Button
@@ -2303,29 +2282,14 @@ export default function RecipeSheetScreen() {
             }}
           />
           <Button label={d.common.cancel} kind="secondary" onPress={() => setCoverMenuOpen(false)} />
-        </View>
-      </Modal>
+      </BottomSheetModal>
 
-      <Modal
+      <BottomSheetModal
         visible={webCoverOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setWebCoverOpen(false)}
+        onClose={() => setWebCoverOpen(false)}
+        scrimColor="rgba(0,0,0,0.45)"
+        cardStyle={{ backgroundColor: colors.bg, padding: screenPadding, paddingBottom: insets.bottom + 16, gap: 12, borderTopLeftRadius: 16, borderTopRightRadius: 16 }}
       >
-        <Pressable
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}
-          onPress={() => setWebCoverOpen(false)}
-        />
-        <View
-          style={{
-            backgroundColor: colors.bg,
-            padding: screenPadding,
-            paddingBottom: insets.bottom + 16,
-            gap: 12,
-            borderTopLeftRadius: 16,
-            borderTopRightRadius: 16,
-          }}
-        >
           <Eyebrow>{d.recipe.fromTheWeb}</Eyebrow>
           <Field
             value={webCoverUrl}
@@ -2355,29 +2319,14 @@ export default function RecipeSheetScreen() {
               setWebCoverError(null);
             }}
           />
-        </View>
-      </Modal>
+      </BottomSheetModal>
 
-      <Modal
+      <BottomSheetModal
         visible={pickCapturedOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPickCapturedOpen(false)}
+        onClose={() => setPickCapturedOpen(false)}
+        scrimColor="rgba(0,0,0,0.45)"
+        cardStyle={{ backgroundColor: colors.bg, padding: screenPadding, paddingBottom: insets.bottom + 16, gap: 12, borderTopLeftRadius: 16, borderTopRightRadius: 16 }}
       >
-        <Pressable
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}
-          onPress={() => setPickCapturedOpen(false)}
-        />
-        <View
-          style={{
-            backgroundColor: colors.bg,
-            padding: screenPadding,
-            paddingBottom: insets.bottom + 16,
-            gap: 12,
-            borderTopLeftRadius: 16,
-            borderTopRightRadius: 16,
-          }}
-        >
           <Eyebrow>{d.recipe.chooseFromCaptured}</Eyebrow>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
             {galleryPaths.map((path) => (
@@ -2392,29 +2341,14 @@ export default function RecipeSheetScreen() {
             ))}
           </ScrollView>
           <Button label={d.common.cancel} kind="secondary" onPress={() => setPickCapturedOpen(false)} />
-        </View>
-      </Modal>
+      </BottomSheetModal>
 
-      <Modal
+      <BottomSheetModal
         visible={reExtractResult !== null || reExtractFailed}
-        transparent
-        animationType="fade"
-        onRequestClose={closeReExtractSheet}
+        onClose={closeReExtractSheet}
+        scrimColor="rgba(0,0,0,0.45)"
+        cardStyle={{ backgroundColor: colors.bg, padding: screenPadding, paddingBottom: insets.bottom + 16, gap: 12, borderTopLeftRadius: 16, borderTopRightRadius: 16 }}
       >
-        <Pressable
-          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}
-          onPress={closeReExtractSheet}
-        />
-        <View
-          style={{
-            backgroundColor: colors.bg,
-            padding: screenPadding,
-            paddingBottom: insets.bottom + 16,
-            gap: 12,
-            borderTopLeftRadius: 16,
-            borderTopRightRadius: 16,
-          }}
-        >
           <Eyebrow>{d.recipe.reExtractFromSource}</Eyebrow>
           {reExtractFailed ? (
             <>
@@ -2449,8 +2383,7 @@ export default function RecipeSheetScreen() {
               <Button label={d.common.cancel} kind="secondary" onPress={closeReExtractSheet} />
             </>
           ) : null}
-        </View>
-      </Modal>
+      </BottomSheetModal>
 
       <LanguageSheet
         visible={languageOpen}

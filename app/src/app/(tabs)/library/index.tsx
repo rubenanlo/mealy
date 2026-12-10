@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Alert,
   Image,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -96,6 +95,7 @@ import {
   useTheme,
 } from "@/lib/theme";
 import { useCanonicalIndex } from "@/lib/use-canonical";
+import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 
 /** Persisted folders-section layout (NYT Recipe Box has both). */
 type FolderView = "grid" | "list";
@@ -943,31 +943,19 @@ export default function HomeScreen() {
         />
       ) : null}
 
-        <Modal
+        <BottomSheetModal
           visible={uploaderSheetOpen}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setUploaderSheetOpen(false)}
+          onClose={() => setUploaderSheetOpen(false)}
+          scrimColor="rgba(0,0,0,0.5)"
+          cardStyle={{
+            backgroundColor: colors.card,
+            borderTopLeftRadius: 16,
+            borderTopRightRadius: 16,
+            padding: screenPadding,
+            paddingBottom: screenPadding + 12,
+            gap: 4,
+          }}
         >
-          <Pressable
-            onPress={() => setUploaderSheetOpen(false)}
-            style={{
-              flex: 1,
-              backgroundColor: "rgba(0,0,0,0.5)",
-              justifyContent: "flex-end",
-            }}
-          >
-            <Pressable
-              onPress={() => {}}
-              style={{
-                backgroundColor: colors.card,
-                borderTopLeftRadius: 16,
-                borderTopRightRadius: 16,
-                padding: screenPadding,
-                paddingBottom: screenPadding + 12,
-                gap: 4,
-              }}
-            >
               <Eyebrow style={{ marginBottom: 8 }}>{d.library.addedByTitle}</Eyebrow>
               {[{ id: null as string | null, name: d.library.addedByEveryone }, ...uploaderOptions].map(
                 (option) => {
@@ -1007,9 +995,7 @@ export default function HomeScreen() {
                   );
                 },
               )}
-            </Pressable>
-          </Pressable>
-        </Modal>
+        </BottomSheetModal>
 
       {saveRecipe ? (
         <SaveSheet

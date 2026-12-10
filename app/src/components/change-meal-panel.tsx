@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Animated, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { SheetScrim, useSheetMotion } from '@/components/bottom-sheet-modal';
 import { Muted } from '@/components/ui';
 import { fmt, useI18n } from '@/lib/i18n';
 import { buildSearchIndex, scoreRecipes } from '@/lib/search-text';
@@ -50,16 +51,14 @@ export function PlannerPanel({
   const { colors } = useTheme();
   const { d } = useI18n();
   const insets = useSafeAreaInsets();
+  // Same motion as every sheet: the scrim fades in place, the card slides up.
+  const motion = useSheetMotion(true);
   return (
     <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'flex-end' }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={d.common.close}
-        onPress={onClose}
-        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(18,18,18,0.38)' }}
-      />
-      <View
+      <SheetScrim style={motion.scrimStyle} onPress={onClose} accessibilityLabel={d.common.close} />
+      <Animated.View
         style={{
+          ...motion.cardStyle,
           backgroundColor: colors.bg,
           borderTopLeftRadius: radius.card * 2,
           borderTopRightRadius: radius.card * 2,
@@ -85,7 +84,7 @@ export function PlannerPanel({
           {children}
         </ScrollView>
         {footer ? <View style={{ paddingHorizontal: screenPadding, paddingTop: 8, gap: 10 }}>{footer}</View> : null}
-      </View>
+      </Animated.View>
     </View>
   );
 }

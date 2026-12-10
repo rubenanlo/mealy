@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Modal, Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Pressable, ScrollView, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fmt, useI18n } from '@/lib/i18n';
 import { fonts, fontSize, minTapTarget, screenPadding, useTheme } from '@/lib/theme';
 import { languageDisplayName, nativeLanguageName, type LanguageOption } from '@/lib/translations';
+import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 
 /**
  * 36px translate chip overlaid on the recipe photo, under the bookmark chip.
@@ -70,24 +71,13 @@ export function LanguageSheet({
   const { d, locale } = useI18n();
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={d.common.close}
-        style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.45)' }}
-        onPress={onClose}
-      />
-      <View
-        style={{
-          backgroundColor: colors.bg,
-          paddingHorizontal: screenPadding,
-          paddingTop: 10,
-          paddingBottom: insets.bottom + 20,
-          borderTopLeftRadius: 20,
-          borderTopRightRadius: 20,
-          maxHeight: '80%',
-        }}
-      >
+    <BottomSheetModal
+      visible={visible}
+      onClose={onClose}
+      closeLabel={d.common.close}
+      scrimColor="rgba(0,0,0,0.45)"
+      cardStyle={{ backgroundColor: colors.bg, paddingHorizontal: screenPadding, paddingTop: 10, paddingBottom: insets.bottom + 20, borderTopLeftRadius: 20, borderTopRightRadius: 20, maxHeight: '80%' }}
+    >
         <View
           style={{
             alignSelf: 'center',
@@ -195,7 +185,6 @@ export function LanguageSheet({
         >
           {d.recipe.languageAiNote}
         </Text>
-      </View>
-    </Modal>
+    </BottomSheetModal>
   );
 }
