@@ -80,7 +80,7 @@ import {
   type RecipeCheck,
 } from '@/lib/fodmap-list';
 import { resolveMatches } from '@/lib/matching';
-import { useImageUrl } from '@/lib/media';
+import { useImageSource } from '@/lib/media';
 import { useReducedMotion } from '@/lib/motion';
 import { amountLabel, mapStepIngredients } from '@/lib/step-ingredients';
 import { type MealSlot, weekStart } from '@/lib/plan';
@@ -199,7 +199,7 @@ function Hero({
 }) {
   const { colors } = useTheme();
   const { d } = useI18n();
-  const url = useImageUrl(path);
+  const source = useImageSource(path);
   return (
     <View
       style={{
@@ -208,7 +208,7 @@ function Hero({
         backgroundColor: colors.cardPressed,
       }}
     >
-      {url ? (
+      {source ? (
         <Pressable
           accessibilityRole={onPress ? 'button' : undefined}
           accessibilityLabel={onPress ? d.recipe.expandImage : undefined}
@@ -217,7 +217,7 @@ function Hero({
           style={{ flex: 1 }}
         >
           <Image
-            source={{ uri: url }}
+            source={source}
             style={{ flex: 1 }}
             contentFit="cover"
             contentPosition={focalToContentPosition(focal)}
@@ -317,7 +317,7 @@ function Hero({
 }
 
 function GalleryImage({ path, onPress }: { path: string; onPress?: () => void }) {
-  const url = useImageUrl(path);
+  const source = useImageSource(path);
   const { colors } = useTheme();
   const { d } = useI18n();
   const surface = {
@@ -327,8 +327,8 @@ function GalleryImage({ path, onPress }: { path: string; onPress?: () => void })
     overflow: 'hidden' as const,
     backgroundColor: colors.cardPressed,
   };
-  const inner = url ? (
-    <Image source={{ uri: url }} style={{ flex: 1 }} contentFit="cover" />
+  const inner = source ? (
+    <Image source={source} style={{ flex: 1 }} contentFit="cover" />
   ) : null;
   if (!onPress) return <View style={surface}>{inner}</View>;
   return (

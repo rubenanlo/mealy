@@ -101,6 +101,11 @@ import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 type FolderView = "grid" | "list";
 const FOLDER_VIEW_KEY = "mealy.folder-view";
 
+/** Cheap change check for the polled capture jobs (id + status). */
+function jobSignature(jobs: CaptureJobRow[]): string {
+  return jobs.map((j) => `${j.id}:${j.status}`).join(",");
+}
+
 export default function HomeScreen() {
   const { colors } = useTheme();
   const { d, locale } = useI18n();
@@ -320,9 +325,26 @@ export default function HomeScreen() {
       (j) => j.status === "pending" || j.status === "processing",
     );
     if (!active) return;
-    const timer = setInterval(() => void load(), 4000);
+    // Poll only the jobs table; reload the whole library once a job settles
+    // (finished jobs drop out of the active list, failed ones change status).
+    const activeIds = new Set(
+      captureJobs
+        .filter((j) => j.status === "pending" || j.status === "processing")
+        .map((j) => j.id),
+    );
+    const timer = setInterval(async () => {
+      const jobs = await loadActiveCaptureJobs(householdId);
+      const stillActive = jobs.filter(
+        (j) => j.status === "pending" || j.status === "processing",
+      );
+      const settled = [...activeIds].some(
+        (id) => !stillActive.some((j) => j.id === id),
+      );
+      if (settled) void load();
+      else if (jobSignature(jobs) !== jobSignature(captureJobs)) setCaptureJobs(jobs);
+    }, 4000);
     return () => clearInterval(timer);
-  }, [captureJobs, load]);
+  }, [captureJobs, load, householdId]);
 
   // Recipes not planned within the rest window, newest first, max 6;
   // the hero rotates through the pool every 3 days.
