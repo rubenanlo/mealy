@@ -169,41 +169,56 @@ describe('week page sheets', () => {
     expect(getAllByText('M').length).toBe(1);
   });
 
-  it('meal sheet saves each change as it is made and keeps Remove', () => {
-    const onChange = jest.fn();
-    const onRemove = jest.fn();
-    const { getByText, getByPlaceholderText } = wrap(
+  const sheetDish = (over: Partial<PlanEntry>, title: string, personIds: string[], isMain = true) => ({
+    id: over.id ?? 'e1',
+    entry: entry(over),
+    title,
+    coverPath: null,
+    hasRecipe: over.recipe_id !== null,
+    personIds,
+    isMain,
+    sides: [],
+  });
+  const sheetProps = {
+    visible: true,
+    heading: 'Monday · Dinner',
+    eaters,
+    away: new Set<string>(),
+    employeeName: 'Rosa',
+    sideTitle: () => '',
+    onOpenRecipe: () => {},
+    onChangeDish: () => {},
+    onSaveDish: () => {},
+    onAddSide: () => {},
+    onRemoveSide: () => {},
+    onRemoveMeal: () => {},
+    onClose: () => {},
+  };
+
+  it('meal sheet opens read-only, then Edit saves who cooks and the note per dish', () => {
+    const onSaveDish = jest.fn();
+    const onRemoveMeal = jest.fn();
+    const { getByText, getByPlaceholderText, queryByText } = wrap(
       <MealSheet
-        visible
-        entry={entry({})}
-        sides={[]}
-        heading="Monday · Dinner"
-        title="Salmon with dill"
-        coverPath={null}
-        hasRecipe
-        eaters={eaters}
-        away={new Set()}
-        employeeName="Rosa"
-        sideTitle={() => ''}
-        onOpenRecipe={() => {}}
-        onSwap={() => {}}
-        onAddSide={() => {}}
-        onRemoveSide={() => {}}
-        onSave={() => {}}
-        onChange={onChange}
-        onRemove={onRemove}
-        onClose={() => {}}
+        {...sheetProps}
+        dishes={[sheetDish({}, 'Salmon with dill', ['r', 'm'])]}
+        onSaveDish={onSaveDish}
+        onRemoveMeal={onRemoveMeal}
       />
     );
-    expect(getByText('The dish')).toBeTruthy();
-    expect(getByText('More')).toBeTruthy();
-    fireEvent.press(getByText('Rosa'));
-    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ assigned_cook: 'employee', cook_part: false }));
-    // The cook's note stays folded until asked for.
-    fireEvent.press(getByText('Instructions for the cook'));
-    expect(getByPlaceholderText(/./)).toBeTruthy();
+    // Read view: no controls, just the dish, its cook and a Recipe button.
+    expect(getByText('Family cooks')).toBeTruthy();
+    expect(getByText('Recipe')).toBeTruthy();
+    expect(queryByText('Remove this meal')).toBeNull();
+    fireEvent.press(getByText('Edit'));
+    fireEvent.press(getByText('Who cooks'));
+    fireEvent.press(getByText('Rosa, part of it'));
+    expect(onSaveDish).toHaveBeenLastCalledWith('e1', expect.objectContaining({ assigned_cook: 'employee', cook_part: true }));
+    fireEvent.changeText(getByPlaceholderText(/./), 'Marinate it');
+    fireEvent.press(getByText('Back'));
+    expect(onSaveDish).toHaveBeenLastCalledWith('e1', expect.objectContaining({ instructions: 'Marinate it' }));
     fireEvent.press(getByText('Remove this meal'));
-    expect(onRemove).toHaveBeenCalled();
+    expect(onRemoveMeal).toHaveBeenCalled();
   });
 
   it('swap panel: ideas, dishes that fill the gaps, leave empty and eating out', () => {
@@ -236,108 +251,70 @@ describe('week page sheets', () => {
     expect(onEatingOut).toHaveBeenCalled();
   });
 
-  it('meal sheet opens the recipe at the right servings and saves a part-only hand-off', () => {
-    const onSave = jest.fn();
+  it('meal sheet opens each dish recipe at its own servings and shows its own note', () => {
     const onOpenRecipe = jest.fn();
-    const { getByText, getByPlaceholderText } = wrap(
+    const onChangeDish = jest.fn();
+    const { getByText, getAllByText, getByLabelText } = wrap(
       <MealSheet
-        visible
-        entry={entry({ guest_count: 1 })}
-        sides={[]}
-        heading="Monday · Dinner"
-        title="Salmon with dill"
-        coverPath={null}
-        hasRecipe
-        eaters={eaters}
-        away={new Set()}
-        employeeName="Rosa"
-        sideTitle={() => ''}
+        {...sheetProps}
+        dishes={[
+          sheetDish({ person_ids: ['r'], guest_count: 1 }, 'Salmon with dill', ['r']),
+          sheetDish({ id: 'e2', recipe_id: null, custom_title: 'Pasta', person_ids: ['m'], assigned_cook: 'employee', instructions: 'Cook the pasta' }, 'Pasta', ['m'], false),
+        ]}
         onOpenRecipe={onOpenRecipe}
-        onSwap={() => {}}
-        onAddSide={() => {}}
-        onRemoveSide={() => {}}
-        onSave={onSave}
-        onRemove={() => {}}
-        onClose={() => {}}
+        onChangeDish={onChangeDish}
       />
     );
-    fireEvent.press(getByText('Open recipe · Serves 3'));
-    expect(onOpenRecipe).toHaveBeenCalledWith(3);
-    fireEvent.press(getByText('Part of it'));
-    fireEvent.changeText(getByPlaceholderText('Which part? e.g. marinate the salmon'), 'Marinate it');
-    fireEvent.press(getByText('Done'));
-    expect(onSave).toHaveBeenCalledWith({
-      person_ids: [],
-      guest_count: 1,
-      assigned_cook: 'employee',
-      cook_part: true,
-      instructions: 'Marinate it',
-    });
+    expect(getByText('2 dishes')).toBeTruthy();
+    expect(getByText('Cook the pasta')).toBeTruthy();
+    fireEvent.press(getByLabelText('Open recipe: Salmon with dill'));
+    expect(onOpenRecipe).toHaveBeenCalledWith('e1', 2);
+    // A dish with no recipe offers Swap instead.
+    fireEvent.press(getAllByText('Swap')[0]!);
+    expect(onChangeDish).toHaveBeenCalledWith('e2');
   });
 
-  it('meal sheet splits a meal into dish cards and moves people between them', () => {
+  it('meal sheet edit: move people, add a dish for someone, remove a dish, merge', () => {
     const actions = {
       onMovePerson: jest.fn(),
-      onMoveAway: jest.fn(),
+      onSetAway: jest.fn(),
       onChooseDish: jest.fn(),
-      onChangeDish: jest.fn(),
       onRemoveDish: jest.fn(),
       onSameForEveryone: jest.fn(),
-      onOpenDish: jest.fn(),
     };
-    const props = {
-      visible: true,
-      sides: [],
-      heading: 'Monday · Dinner',
-      title: 'Salmon with dill',
-      coverPath: null,
-      hasRecipe: true,
-      eaters,
-      away: new Set<string>(),
-      employeeName: null,
-      sideTitle: () => '',
-      onOpenRecipe: () => {},
-      onSwap: () => {},
-      onAddSide: () => {},
-      onRemoveSide: () => {},
-      onSave: () => {},
-      onRemove: () => {},
-      onClose: () => {},
-      dishActions: actions,
-    };
-    // One dish: switching to "Different dishes" adds an empty draft dish.
+    // One dish: "Different dishes" asks who gets the other dish.
     const one = wrap(
-      <MealSheet
-        {...props}
-        entry={entry({})}
-        dishes={[{ id: 'e1', title: 'Salmon with dill', coverPath: null, personIds: ['r', 'm'], isMain: true }]}
-      />
+      <MealSheet {...sheetProps} dishActions={actions} dishes={[sheetDish({}, 'Salmon with dill', ['r', 'm'])]} />
     );
-    fireEvent.press(one.getByText('Different dishes'));
-    expect(one.getByText('DISH 2')).toBeTruthy();
-    fireEvent.press(one.getByLabelText('Move Marc to another dish'));
-    fireEvent.press(one.getByText('Dish 2 · A new dish'));
-    fireEvent.press(one.getByText('+ Choose a dish'));
+    fireEvent.press(one.getByText('Edit'));
+    fireEvent.press(one.getByText('+ Add another dish'));
+    fireEvent.press(one.getByText('Marc'));
+    fireEvent.press(one.getByText('Choose a dish for Marc'));
     expect(actions.onChooseDish).toHaveBeenCalledWith(['m']);
     one.unmount();
 
-    // Two saved dishes: moving Marc saves right away; "Same for everyone" asks first.
+    // Two dishes: tick Marc on the salmon to move him; remove the pasta; merge.
     const two = wrap(
       <MealSheet
-        {...props}
-        entry={entry({ person_ids: ['r'] })}
+        {...sheetProps}
+        dishActions={actions}
         dishes={[
-          { id: 'e1', title: 'Salmon with dill', coverPath: null, personIds: ['r'], isMain: true },
-          { id: 'e2', title: 'Pasta', coverPath: null, personIds: ['m'], isMain: false },
+          sheetDish({ person_ids: ['r'] }, 'Salmon with dill', ['r']),
+          sheetDish({ id: 'e2', recipe_id: null, custom_title: 'Pasta', person_ids: ['m'] }, 'Pasta', ['m'], false),
         ]}
       />
     );
-    fireEvent.press(two.getByLabelText('Move Marc to another dish'));
-    fireEvent.press(two.getByText('Dish 1 · Salmon with dill'));
+    fireEvent.press(two.getByText('Edit'));
+    fireEvent.press(two.getAllByText('Who eats')[0]!);
+    fireEvent.press(two.getByText('Marc'));
     expect(actions.onMovePerson).toHaveBeenCalledWith('m', 'e1');
-    fireEvent.press(two.getAllByText('Remove')[0]);
+    fireEvent.press(two.getByText('Back'));
+    fireEvent.press(two.getAllByText('Who eats')[1]!);
+    fireEvent.press(two.getByText('Remove this dish'));
+    fireEvent.press(two.getByText('Remove dish'));
     expect(actions.onRemoveDish).toHaveBeenCalledWith('e2');
-    fireEvent.press(two.getByText('Same for everyone'));
+    fireEvent.press(two.getByText('Back'));
+    fireEvent(two.getByLabelText('Different dishes'), 'valueChange', false);
     fireEvent.press(two.getByText('Yes, one dish for everyone'));
     expect(actions.onSameForEveryone).toHaveBeenCalled();
   });
