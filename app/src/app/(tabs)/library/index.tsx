@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -23,7 +23,6 @@ import { QuickFilters } from "@/components/quick-filters";
 import {
   buildUploaderOptions,
   filterByUploader,
-  type UploaderOption,
 } from "@/lib/uploader-filter";
 import {
   CarouselCard,
@@ -84,6 +83,13 @@ import {
 import { addWeeks, dayDate, weekStart } from "@/lib/plan";
 import { matchesQuickFilters, type QuickFilter } from "@/lib/quick-filters";
 import { supabase } from "@/lib/supabase";
+import {
+  markRecipesChanged,
+  useHouseholdPersons,
+  useHouseholdRecipes,
+  usePlanHistory,
+  useRefetchOnFocus,
+} from "@/lib/household-data";
 import { withLocalizedTitles } from "@/lib/translations";
 import {
   fonts,
@@ -101,6 +107,8 @@ import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 type FolderView = "grid" | "list";
 const FOLDER_VIEW_KEY = "mealy.folder-view";
 
+type MemberRow = { user_id: string; email: string | null; person_id: string | null };
+
 /** Cheap change check for the polled capture jobs (id + status). */
 function jobSignature(jobs: CaptureJobRow[]): string {
   return jobs.map((j) => `${j.id}:${j.status}`).join(",");
@@ -115,27 +123,15 @@ export default function HomeScreen() {
   const { session } = useAuth();
   const userId = session?.user.id ?? "";
 
-  const [householdRecipes, setHouseholdRecipes] = useState<RecipeListItem[]>([]);
   // "Added by" select: defaults to everyone's recipes.
   const [uploaderFilter, setUploaderFilter] = useState<string | null>(null);
-  const [uploaderOptions, setUploaderOptions] = useState<UploaderOption[]>([]);
   const [uploaderSheetOpen, setUploaderSheetOpen] = useState(false);
-  const recipes = useMemo(
-    () => filterByUploader(householdRecipes, uploaderFilter),
-    [householdRecipes, uploaderFilter],
-  );
-  const [plannedRecentIds, setPlannedRecentIds] = useState<Set<string>>(new Set());
   const [weekEntries, setWeekEntries] = useState<EntryRow[]>([]);
   const [weekPlans, setWeekPlans] = useState<{ id: string; week_start: string }[]>([]);
   const [mealTimes, setMealTimes] = useState<MealTimes>(normalizeMealTimes(null));
-  const [eaterCount, setEaterCount] = useState(0);
-  const [personNameById, setPersonNameById] = useState<Map<string, string>>(new Map());
   const [sheetRecipe, setSheetRecipe] = useState<RecipeListItem | null>(null);
   const [saveRecipe, setSaveRecipe] = useState<RecipeListItem | null>(null);
   const [folders, setFolders] = useState<FolderSummary[]>([]);
-  const [memberEmails, setMemberEmails] = useState<Map<string, string | null>>(
-    new Map(),
-  );
   const [folderView, setFolderView] = useState<FolderView>("grid");
   const [captureJobs, setCaptureJobs] = useState<CaptureJobRow[]>([]);
   const [viewedIds, setViewedIds] = useState<string[]>([]);
@@ -174,33 +170,65 @@ export default function HomeScreen() {
 
   const weekIso = weekStart(new Date());
 
+  // Shared with the week page and search: cached across tabs, revalidated
+  // on focus once stale (lib/household-data).
+  const recipesQuery = useHouseholdRecipes(householdId);
+  const personsQuery = useHouseholdPersons(householdId);
+  const historyQuery = usePlanHistory(householdId);
+  useRefetchOnFocus(recipesQuery, personsQuery, historyQuery);
+  const [restWeeks, setRestWeeks] = useState(3);
+  const activeJobIds = useRef<Set<string>>(new Set());
+  const [members, setMembers] = useState<MemberRow[]>([]);
+
+  // Low-FODMAP versions live under their original (toggle on the recipe page).
+  const householdRecipes = useMemo(
+    () =>
+      withLocalizedTitles<RecipeListItem>(
+        (recipesQuery.data ?? []).filter((r) => r.variant_of === null),
+        locale,
+      ),
+    [recipesQuery.data, locale],
+  );
+  const persons = useMemo(() => personsQuery.data ?? [], [personsQuery.data]);
+  const eaterCount = persons.filter((p) => !p.is_employee).length;
+  const personNameById = useMemo(
+    () => new Map(persons.map((p) => [p.id, p.name])),
+    [persons],
+  );
+  const memberEmails = useMemo(
+    () => new Map(members.map((m) => [m.user_id, m.email])),
+    [members],
+  );
+  const uploaderOptions = useMemo(
+    () => buildUploaderOptions(members, persons, d.library.familyMember),
+    [members, persons, d.library.familyMember],
+  );
+  // Suggestion cool-down: only picks within the household's rest window
+  // hide a recipe from "Suggested for you" (settings → meal preferences).
+  const plannedRecentIds = useMemo(() => {
+    const cutoff = addWeeks(weekIso, -restWeeks);
+    return new Set(
+      (historyQuery.data ?? [])
+        .filter((e) => e.week_start >= cutoff)
+        .map((e) => e.recipe_id),
+    );
+  }, [historyQuery.data, restWeeks, weekIso]);
+  const recipes = useMemo(
+    () => filterByUploader(householdRecipes, uploaderFilter),
+    [householdRecipes, uploaderFilter],
+  );
+
   const load = useCallback(async () => {
     // A deletion elsewhere invalidated this list: spinner instead of stale rows.
     if (consumeInvalidation("library")) setLoaded(false);
     const [
-      { data: recipeRows },
-      { data: entryRows },
       { data: hh },
       { data: weekPlan },
       { data: folderRows },
       { data: linkRows },
       { data: memberRows },
-      { data: personRows },
       jobRows,
     ] = await Promise.all([
-      supabase
-        .from("recipes")
-        .select(
-          "id, title, tags, needs_review, cover_image_path, servings, prep_minutes, cook_minutes, created_at, created_by, ingredients, fodmap_override, recipe_translations(locale, title)",
-        )
-        .eq("household_id", householdId)
-        // Low-FODMAP versions live under their original (toggle on the recipe page).
-        .is("variant_of", null)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("plan_entries")
-        .select("recipe_id, meal_plans!inner(household_id, week_start)")
-        .eq("meal_plans.household_id", householdId),
       supabase
         .from("households")
         .select("suggested_rest_weeks, meal_times")
@@ -221,71 +249,34 @@ export default function HomeScreen() {
         .from("household_members")
         .select("user_id, email, person_id")
         .eq("household_id", householdId),
-      supabase
-        .from("persons")
-        .select("id, name, is_employee")
-        .eq("household_id", householdId),
       loadActiveCaptureJobs(householdId),
     ]);
     setCaptureJobs(jobRows);
+    // An import that was running has finished: its recipe is new.
+    const activeNow = new Set(
+      jobRows
+        .filter((j) => j.status === "pending" || j.status === "processing")
+        .map((j) => j.id),
+    );
+    if ([...activeJobIds.current].some((id) => !activeNow.has(id))) {
+      markRecipesChanged();
+    }
+    activeJobIds.current = activeNow;
     setViewedIds(await loadRecentlyViewed(userId));
     // Heal lost pings (app closed too fast / worker was down); the worker
     // claims jobs atomically so duplicates are harmless.
     retriggerStaleJobs(jobRows);
-    if (recipeRows) {
-      // Localize titles once at the fetch boundary, then drop the embed so
-      // downstream state keeps the plain RecipeListItem shape.
-      setHouseholdRecipes(
-        withLocalizedTitles(recipeRows as RecipeListItem[], locale),
-      );
-    }
     setFolders(
       summarizeFolders(
         (folderRows as FolderRow[]) ?? [],
         (linkRows as FolderLink[]) ?? [],
       ),
     );
-    const members = (memberRows ?? []) as {
-      user_id: string;
-      email: string | null;
-      person_id: string | null;
-    }[];
-    setMemberEmails(new Map(members.map((m) => [m.user_id, m.email])));
-    setUploaderOptions(
-      buildUploaderOptions(
-        members,
-        ((personRows ?? []) as { id: string; name: string }[]),
-        d.library.familyMember,
-      ),
-    );
-    if (entryRows) {
-      // Suggestion cool-down: only picks within the household's rest window
-      // hide a recipe from "Suggested for you" (settings → meal preferences).
-      const restWeeks = hh?.suggested_rest_weeks ?? 3;
-      const cutoff = addWeeks(weekIso, -restWeeks);
-      setPlannedRecentIds(
-        new Set(
-          (
-            // supabase-js types the to-one join as an array; runtime is an object.
-            entryRows as unknown as {
-              recipe_id: string | null;
-              meal_plans: { week_start: string };
-            }[]
-          )
-            .filter((e) => e.meal_plans.week_start >= cutoff)
-            .map((e) => e.recipe_id)
-            .filter((id): id is string => id !== null),
-        ),
-      );
+    setMembers((memberRows ?? []) as MemberRow[]);
+    if (hh) {
+      setRestWeeks(hh.suggested_rest_weeks ?? 3);
+      setMealTimes(normalizeMealTimes(hh.meal_times));
     }
-    if (hh) setMealTimes(normalizeMealTimes(hh.meal_times));
-    const persons = ((personRows ?? []) as {
-      id: string;
-      name: string;
-      is_employee: boolean;
-    }[]);
-    setEaterCount(persons.filter((p) => !p.is_employee).length);
-    setPersonNameById(new Map(persons.map((p) => [p.id, p.name])));
     const plansFromNow = ((weekPlan ?? []) as { id: string; week_start: string }[]);
     setWeekPlans(plansFromNow);
     if (plansFromNow.length > 0) {
@@ -303,7 +294,7 @@ export default function HomeScreen() {
       setWeekEntries([]);
     }
     setLoaded(true);
-  }, [householdId, userId, locale, weekIso, d.library.familyMember]);
+  }, [householdId, userId, weekIso]);
 
   useFocusEffect(
     useCallback(() => {
@@ -695,7 +686,7 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
-        {!loaded ? (
+        {!loaded || !recipesQuery.data ? (
           <Loading />
         ) : recipes.length === 0 ? (
           householdRecipes.length > 0 ? (

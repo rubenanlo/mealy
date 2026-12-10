@@ -27,6 +27,7 @@ import { ReviewSheet, type ReviewItem } from '@/components/week/review-sheet';
 import { Badge, Pill } from '@/components/week/sheet';
 import { findSchoolChild, isSalad, sideSuggestions } from '@/lib/ai-week';
 import { useHousehold } from '@/lib/auth';
+import { useHouseholdPersons, useHouseholdRecipes, usePlanHistory, useRefetchOnFocus } from '@/lib/household-data';
 import type { AutoCandidate } from '@/lib/auto-plan';
 import { matchCanonical, normalizeRaw } from '@/lib/canonical';
 import { looksLikeDessert, resolveProteinCategory, type ProteinCategory } from '@/lib/category';
@@ -146,10 +147,32 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   const [absences, setAbsences] = useState<PlanAbsence[]>([]);
   const [ideas, setIdeas] = useState<PlanIdea[]>([]);
   const [loadedWeek, setLoadedWeek] = useState<string | null>(null);
-  const [persons, setPersons] = useState<Person[]>([]);
-  const [recipes, setRecipes] = useState<RecipeLite[]>([]);
+  // Shared with the library and search (lib/household-data): cached across
+  // tabs and revalidated on focus once stale.
+  const recipesQuery = useHouseholdRecipes(householdId);
+  const personsQuery = useHouseholdPersons(householdId);
+  const historyQuery = usePlanHistory(householdId);
+  useRefetchOnFocus(recipesQuery, personsQuery, historyQuery);
+  const persons = useMemo(() => (personsQuery.data ?? []) as Person[], [personsQuery.data]);
+  const recipes = useMemo(
+    () =>
+      withLocalizedTitles<RecipeLite>(
+        [...(recipesQuery.data ?? [])].sort((a, b) => a.title.localeCompare(b.title)),
+        locale
+      ),
+    [recipesQuery.data, locale]
+  );
+  /** Most recent past week each recipe was planned for. */
+  const lastPlanned = useMemo(() => {
+    const last = new Map<string, string>();
+    for (const row of historyQuery.data ?? []) {
+      if (row.week_start >= currentWeek) continue;
+      const prev = last.get(row.recipe_id);
+      if (!prev || row.week_start > prev) last.set(row.recipe_id, row.week_start);
+    }
+    return last;
+  }, [historyQuery.data, currentWeek]);
   /** Latest past week_start each recipe was planned (freshness for suggestions). */
-  const [lastPlanned, setLastPlanned] = useState<Map<string, string>>(new Map());
   /** Future weeks that already hold meals or ideas (extra chips). */
   const [laterWeeks, setLaterWeeks] = useState<string[]>([]);
   const [olderWeeks, setOlderWeeks] = useState<string[]>([]);
@@ -217,24 +240,8 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
     useCallback(() => {
       let cancelled = false;
       (async () => {
-        const [{ data: personRows }, { data: recipeRows }, { data: historyRows }, { data: planRows }, { data: ideaWeeks }] =
+        const [{ data: planRows }, { data: ideaWeeks }] =
           await Promise.all([
-            supabase
-              .from('persons')
-              .select('id, name, is_employee, diet_profile, avatar_color, share_token')
-              .eq('household_id', householdId)
-              .order('created_at'),
-            supabase
-              .from('recipes')
-              .select(
-                'id, title, tags, needs_review, cover_image_path, ingredients, prep_minutes, cook_minutes, servings, fodmap_override, meal_type, dish_type, recipe_translations(locale, title)'
-              )
-              .eq('household_id', householdId)
-              .order('title'),
-            supabase
-              .from('plan_entries')
-              .select('recipe_id, meal_plans!inner(household_id, week_start)')
-              .eq('meal_plans.household_id', householdId),
             supabase.from('meal_plans').select('week_start').eq('household_id', householdId),
             supabase
               .from('plan_ideas')
@@ -243,19 +250,6 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               .gte('week_start', currentWeek),
           ]);
         if (cancelled) return;
-        setPersons((personRows as Person[]) ?? []);
-        setRecipes(withLocalizedTitles(recipeRows as RecipeLite[] | null, locale));
-        const last = new Map<string, string>();
-        for (const row of (historyRows ?? []) as unknown as {
-          recipe_id: string | null;
-          meal_plans: { week_start: string };
-        }[]) {
-          const week = row.meal_plans.week_start;
-          if (!row.recipe_id || week >= currentWeek) continue;
-          const prev = last.get(row.recipe_id);
-          if (!prev || week > prev) last.set(row.recipe_id, week);
-        }
-        setLastPlanned(last);
         const planWeeks = ((planRows ?? []) as { week_start: string }[]).map((p) => p.week_start);
         setLaterWeeks([
           ...new Set([
@@ -269,7 +263,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
       return () => {
         cancelled = true;
       };
-    }, [householdId, weekIso, loadWeek, locale, currentWeek])
+    }, [householdId, weekIso, loadWeek, currentWeek])
   );
 
   useEffect(
@@ -285,7 +279,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   const employee = persons.find((p) => p.is_employee) ?? null;
   const schoolChild = useMemo(() => findSchoolChild(persons), [persons]);
   const isPastWeek = weekIso < currentWeek;
-  const loaded = loadedWeek === weekIso;
+  const loaded = loadedWeek === weekIso && !!recipesQuery.data && !!personsQuery.data;
   const todayIndex = Array.from({ length: 7 }, (_, day) => day).findIndex(
     (day) => dayDate(weekIso, day).toDateString() === new Date().toDateString()
   );

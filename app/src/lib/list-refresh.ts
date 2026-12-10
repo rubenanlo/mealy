@@ -6,12 +6,17 @@
  * flag) keep the current content visible while revalidating.
  */
 
+import { markPlansChanged, markRecipesChanged } from '@/lib/household-data';
+
 export type ListKey = 'library' | 'plan' | 'groceries';
 
 const dirty = new Set<ListKey>();
 
 export function invalidateLists(...keys: ListKey[]): void {
   for (const key of keys) dirty.add(key);
+  // The shared caches behind those lists go stale with them.
+  if (keys.includes('library')) markRecipesChanged();
+  if (keys.includes('plan')) markPlansChanged();
 }
 
 /** True once per invalidation: the caller should reset to its loading state. */

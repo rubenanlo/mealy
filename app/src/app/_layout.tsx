@@ -6,6 +6,7 @@ import {
   useFonts,
 } from '@expo-google-fonts/libre-franklin';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
@@ -14,6 +15,7 @@ import { ActivityIndicator, Platform, View } from 'react-native';
 import { ConfirmHost } from '@/components/confirm-modal';
 import { OptionPickerHost } from '@/components/option-picker';
 import { AuthProvider, useAuth } from '@/lib/auth';
+import { queryClient } from '@/lib/household-data';
 import { LanguageProvider } from '@/lib/i18n';
 import { useKeepAwakeSafe } from '@/lib/keep-awake';
 import { ThemeProvider, useTheme } from '@/lib/theme';
@@ -102,14 +104,16 @@ export default function RootLayout() {
   if (!fontsReady) return null;
 
   return (
-    <ThemeProvider>
-      <LanguageProvider>
-        <AuthProvider>
-          <RootStack />
-          <ConfirmHost />
-          <OptionPickerHost />
-        </AuthProvider>
-      </LanguageProvider>
-    </ThemeProvider>
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>
+        <LanguageProvider>
+          <AuthProvider>
+            <RootStack />
+            <ConfirmHost />
+            <OptionPickerHost />
+          </AuthProvider>
+        </LanguageProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
   );
 }

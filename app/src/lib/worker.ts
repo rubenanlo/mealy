@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 
+import { markRecipesChanged } from '@/lib/household-data';
 import { supabase } from '@/lib/supabase';
 import type { ImportedIdea, ImportedMeal } from '@/lib/plan-import';
 import { queueRecipeTranslation } from '@/lib/translations';
@@ -591,6 +592,7 @@ export async function persistIngestResult(
     steps: rows.recipe.steps,
   });
 
+  markRecipesChanged();
   return recipeId;
 }
 

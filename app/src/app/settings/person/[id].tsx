@@ -11,6 +11,7 @@ import { shareEmployeeLink } from '@/lib/employee-link';
 import { backOr } from '@/lib/nav';
 import { useAuth, useHousehold } from '@/lib/auth';
 import { AVATAR_COLORS } from '@/lib/avatar';
+import { markPersonsChanged } from '@/lib/household-data';
 import { fmt, LOCALES, useI18n, type Locale } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
 import { fonts, fontSize, minTapTarget, radius, screenPadding, useTheme } from '@/lib/theme';
@@ -25,6 +26,8 @@ export default function PersonScreen() {
   const { colors } = useTheme();
   const { d } = useI18n();
   const router = useRouter();
+  // Lists showing people (week page, library) refetch once this screen closes.
+  useEffect(() => () => markPersonsChanged(), []);
   const { householdId } = useHousehold();
   const { session } = useAuth();
   // Create mode: the Account screen's Add button pushes /settings/person/new.
