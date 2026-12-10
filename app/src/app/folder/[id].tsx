@@ -147,6 +147,7 @@ export default function FolderScreen() {
             <Field
               value={name}
               onChangeText={setName}
+              accessibilityLabel={d.library.renameFolder}
               style={{ flex: 1 }}
               onSubmitEditing={() => void rename()}
               autoFocus

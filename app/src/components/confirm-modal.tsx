@@ -39,7 +39,11 @@ export function ConfirmHost() {
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={dismiss}>
+      {/* Not an accessibility element itself: an accessible wrapper would
+          hide the dialog's buttons from VoiceOver. Screen-reader and keyboard
+          users dismiss with Cancel, Escape or the system back gesture. */}
       <Pressable
+        accessible={false}
         onPress={dismiss}
         style={{
           flex: 1,
@@ -51,6 +55,7 @@ export function ConfirmHost() {
       >
         {/* Stop backdrop-press from reaching the card. */}
         <Pressable
+          accessible={false}
           onPress={() => {}}
           style={{
             width: '100%',

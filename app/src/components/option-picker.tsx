@@ -5,6 +5,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   useWindowDimensions,
   View,
@@ -49,9 +50,16 @@ export function OptionPickerHost() {
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={close}>
-      <Pressable accessibilityLabel={req.cancelLabel} onPress={close} style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}>
+        {/* The scrim is a sibling of the menu, not its parent: an accessible
+            wrapper would hide the options from VoiceOver. */}
         <Pressable
-          onPress={() => {}}
+          accessibilityRole="button"
+          accessibilityLabel={req.cancelLabel}
+          onPress={close}
+          style={StyleSheet.absoluteFill}
+        />
+        <View
           style={{
             position: 'absolute',
             left,
@@ -120,8 +128,8 @@ export function OptionPickerHost() {
               </Pressable>
             ))}
           </ScrollView>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }
