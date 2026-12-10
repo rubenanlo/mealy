@@ -99,3 +99,42 @@ describe('Up next for a meal with several dishes (design G1)', () => {
     expect(getByText('Leftover soup')).toBeTruthy();
   });
 });
+
+describe('Tapping an upcoming-meal card (no onPress)', () => {
+  const single = (over: Partial<EntryRow>) => buildCells([row({ person_ids: ['r'], ...over })], recipes, 3, 'Recipe', names)[0]!;
+
+  it('opens the recipe when tapping the card body', () => {
+    const onOpenRecipe = jest.fn();
+    const { getByText } = render(
+      <ThemeProvider>
+        <UpNextCard cell={single({ recipe_id: 'pasta' })} when="Today · Dinner" onOpenRecipe={onOpenRecipe} />
+      </ThemeProvider>
+    );
+    fireEvent.press(getByText('Today · Dinner'));
+    expect(onOpenRecipe).toHaveBeenCalledWith('pasta', 1);
+  });
+
+  it('does nothing for a meal added by hand (no recipe)', () => {
+    const onOpenRecipe = jest.fn();
+    const { getByText, queryByText } = render(
+      <ThemeProvider>
+        <UpNextCard cell={single({ custom_title: 'Amanida de gambas' })} when="Today · Dinner" onOpenRecipe={onOpenRecipe} />
+      </ThemeProvider>
+    );
+    expect(queryByText('Open recipe')).toBeNull();
+    fireEvent.press(getByText('Today · Dinner'));
+    expect(onOpenRecipe).not.toHaveBeenCalled();
+  });
+
+  it('opens a dish recipe when tapping a split dish card', () => {
+    const onOpenRecipe = jest.fn();
+    const { getByText } = render(
+      <ThemeProvider>
+        <UpNextCard cell={cells[0]!} when="Today · Dinner" onOpenRecipe={onOpenRecipe} />
+      </ThemeProvider>
+    );
+    fireEvent.press(getByText('See all 2 dishes'));
+    fireEvent.press(getByText('Marc · Serves 1'));
+    expect(onOpenRecipe).toHaveBeenCalledWith('pasta', 1);
+  });
+});
