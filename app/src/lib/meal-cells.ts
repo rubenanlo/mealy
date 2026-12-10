@@ -71,7 +71,10 @@ export function buildCells(
   personNameById: Map<string, string>
 ): MealCell[] {
   const byKey = new Map<string, MealCell>();
-  for (const entry of entries) {
+  const rows = entries
+    .filter((e) => e.recipe_id || e.custom_title)
+    .map((e) => ({ ...e, position: e.position ?? 0 }));
+  for (const entry of slotOrder(entries, rows)) {
     const key = `${entry.day}-${entry.slot}`;
     const cell =
       byKey.get(key) ??
@@ -112,9 +115,6 @@ export function buildCells(
   // Group each meal into dishes (main, plates for other people, leftovers).
   const titleOf = (e: EntryRow) =>
     e.recipe_id ? (recipesById.get(e.recipe_id)?.title ?? recipeFallback) : (e.custom_title ?? recipeFallback);
-  const rows = entries
-    .filter((e) => e.recipe_id || e.custom_title)
-    .map((e) => ({ ...e, position: e.position ?? 0 }));
   for (const cell of byKey.values()) {
     const { main, sides, plates, leftovers } = splitSlot(rows, cell.day, cell.slot);
     const groups = [
@@ -134,4 +134,30 @@ export function buildCells(
   return [...byKey.values()].sort(
     (a, b) => a.day - b.day || (a.slot === b.slot ? 0 : a.slot === 'lunch' ? -1 : 1)
   );
+}
+
+/**
+ * Entries in the order the Week page shows them: per slot the main dish
+ * (lowest position), its sides, then each plate with its sides, then
+ * leftovers. Rows with neither recipe nor title keep their slot (so the
+ * cell exists) but come last. Without this, Home listed whatever order the
+ * query returned and a side could take the main's place.
+ */
+function slotOrder(entries: EntryRow[], rows: (EntryRow & { position: number })[]): EntryRow[] {
+  const out: EntryRow[] = [];
+  const seen = new Set<string>();
+  for (const e of entries) {
+    const key = `${e.day}-${e.slot}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const { main, sides, plates, leftovers } = splitSlot(rows, e.day, e.slot);
+    const ordered = [
+      ...(main ? [main, ...sides] : []),
+      ...plates.flatMap((p) => [p.dish, ...p.sides]),
+      ...leftovers.filter((l) => l !== main),
+    ];
+    out.push(...ordered);
+    out.push(...entries.filter((x) => x.day === e.day && x.slot === e.slot && !x.recipe_id && !x.custom_title));
+  }
+  return out;
 }
