@@ -309,11 +309,16 @@ describe('week page sheets', () => {
     fireEvent.press(two.getByText('Marc'));
     expect(actions.onMovePerson).toHaveBeenCalledWith('m', 'e1');
     fireEvent.press(two.getByText('Back'));
-    fireEvent.press(two.getAllByText('Who eats')[1]!);
-    fireEvent.press(two.getByText('Remove this dish'));
+    // Remove the second dish: its people join the first.
+    fireEvent.press(two.getAllByText('Remove this dish')[1]!);
     fireEvent.press(two.getByText('Remove dish'));
-    expect(actions.onRemoveDish).toHaveBeenCalledWith('e2');
-    fireEvent.press(two.getByText('Back'));
+    expect(actions.onRemoveDish).toHaveBeenLastCalledWith('e2');
+    // Remove the first dish: pick where its people go.
+    fireEvent.press(two.getAllByText('Remove this dish')[0]!);
+    expect(two.getByText('What will Ruben eat?')).toBeTruthy();
+    fireEvent.press(two.getByText('A new dish for them…'));
+    fireEvent.press(two.getByText('Remove dish'));
+    expect(actions.onRemoveDish).toHaveBeenLastCalledWith('e1', null);
     fireEvent(two.getByLabelText('Different dishes'), 'valueChange', false);
     fireEvent.press(two.getByText('Yes, one dish for everyone'));
     expect(actions.onSameForEveryone).toHaveBeenCalled();

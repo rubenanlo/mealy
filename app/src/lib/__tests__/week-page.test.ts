@@ -3,6 +3,7 @@ import {
   chipWeeks,
   detachPerson,
   mergeSlot,
+  removeDish,
   movePeople,
   everyoneAway,
   openMeals,
@@ -205,6 +206,32 @@ describe('week page helpers', () => {
         remove: ['pasta'],
       });
       expect(movePeople(rows, 0, 'dinner', ['m'], 'pasta', household, new Set())).toEqual({ update: [], remove: [] });
+    });
+
+    it('removes any dish: a plate joins the main, the main joins the dish picked or waits for a new one', () => {
+      const rows = [row('salmon', 0, ['r', 'p']), row('greens', 1, ['r']), row('pasta', 2, ['m']), row('sauce', 3, ['m'])];
+      const household = ['r', 'p', 'm'];
+      expect(removeDish(rows, 0, 'dinner', 'pasta', household, new Set())).toEqual({
+        update: [
+          { id: 'salmon', person_ids: ['r', 'p', 'm'] },
+          { id: 'greens', person_ids: ['r', 'p', 'm'] },
+        ],
+        remove: ['pasta', 'sauce'],
+        people: ['m'],
+      });
+      expect(removeDish(rows, 0, 'dinner', 'salmon', household, new Set(), 'pasta')).toEqual({
+        update: [
+          { id: 'pasta', person_ids: ['m', 'r', 'p'] },
+          { id: 'sauce', person_ids: ['m', 'r', 'p'] },
+        ],
+        remove: ['salmon', 'greens'],
+        people: ['r', 'p'],
+      });
+      expect(removeDish(rows, 0, 'dinner', 'salmon', household, new Set(), null)).toEqual({
+        update: [],
+        remove: ['salmon', 'greens'],
+        people: ['r', 'p'],
+      });
     });
 
     it('merges a split meal back to one dish for everyone', () => {

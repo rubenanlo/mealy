@@ -167,6 +167,9 @@ const en = {
   awayTip: "Someone away comes off their dish. A dish with nobody left is removed.",
   none: "None",
   nobody: "Nobody",
+  newDishForThem: "A new dish for them…",
+  whatWillEat: "What will {names} eat?",
+  noteGoesToo: "Its note for the cook goes too.",
   // Week tidy-up (2026-11-17)
   progressShort: "{planned} of {total}",
   eatingOut: "Eating out",
@@ -362,6 +365,9 @@ const es: typeof en = {
   awayTip: "Quien está fuera sale de su plato. Un plato sin nadie se quita.",
   none: "Ninguno",
   nobody: "Nadie",
+  newDishForThem: "Un plato nuevo para ellos…",
+  whatWillEat: "¿Qué comerá {names}?",
+  noteGoesToo: "Su nota para quien cocina también se va.",
   // Week tidy-up (2026-11-17)
   progressShort: "{planned} de {total}",
   eatingOut: "Comen fuera",
@@ -557,6 +563,9 @@ const fr: typeof en = {
   awayTip: "Une personne absente quitte son plat. Un plat sans personne est retiré.",
   none: "Aucun",
   nobody: "Personne",
+  newDishForThem: "Un nouveau plat pour eux…",
+  whatWillEat: "Que mangera {names} ?",
+  noteGoesToo: "Sa note pour le cuisinier part aussi.",
   // Week tidy-up (2026-11-17)
   progressShort: "{planned} sur {total}",
   eatingOut: "Repas dehors",
@@ -752,6 +761,9 @@ const it: typeof en = {
   awayTip: "Chi è fuori lascia il suo piatto. Un piatto senza nessuno viene tolto.",
   none: "Nessuno",
   nobody: "Nessuno",
+  newDishForThem: "Un piatto nuovo per loro…",
+  whatWillEat: "Cosa mangerà {names}?",
+  noteGoesToo: "Anche la sua nota per chi cucina viene tolta.",
   // Week tidy-up (2026-11-17)
   progressShort: "{planned} di {total}",
   eatingOut: "Fuori casa",

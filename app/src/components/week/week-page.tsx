@@ -75,6 +75,7 @@ import {
   mergeSlot,
   movePeople,
   openMeals,
+  removeDish,
   splitSlot,
   weekProgress,
   type PersonMeal,
@@ -789,11 +790,28 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               await applyAway([{ day, slot, personId, away: isAway }]);
             }),
           onChooseDish: (personIds) => leaveSheet(() => setAddTarget({ mode: 'plate', day, slot, personIds })),
-          onRemoveDish: (dishId) => {
-            const plate = splitSlot(entries, day, slot).plates.find((p) => p.dish.id === dishId);
-            if (!plate) return;
-            if (openEntryId === dishId) setOpenEntryId(splitSlot(entries, day, slot).main?.id ?? null);
-            run(() => applySlotChanges(detachPerson(entries, day, slot, plate.dish.person_ids, eaterIds, away, { join: true })));
+          onRemoveDish: (dishId, joinId = null) => {
+            const { main, plates } = splitSlot(entries, day, slot);
+            const changes = removeDish(entries, day, slot, dishId, eaterIds, away, joinId);
+            if (changes.remove.length === 0 && changes.update.length === 0) return;
+            const isMain = main?.id === dishId;
+            // Keep the sheet on a dish that stays.
+            const stays = isMain ? (joinId ?? plates[0]?.dish.id ?? null) : (main?.id ?? null);
+            if (isMain && !joinId) {
+              // A new dish for the main's people: remove it, then pick their dish.
+              void (async () => {
+                try {
+                  await applySlotChanges(changes);
+                } catch {
+                  notify(d.common.genericError, '');
+                }
+                await reload();
+                leaveSheet(() => setAddTarget({ mode: 'plate', day, slot, personIds: changes.people }));
+              })();
+              return;
+            }
+            if (openEntryId === dishId || isMain) setOpenEntryId(stays);
+            run(() => applySlotChanges(changes));
           },
           onSameForEveryone: () => {
             const main = splitSlot(entries, day, slot).main;

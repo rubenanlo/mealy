@@ -43,8 +43,11 @@ export interface DishActions {
   onSetAway: (personId: string, away: boolean) => void;
   /** Pick the recipe for a new dish these people will eat. */
   onChooseDish: (personIds: string[]) => void;
-  /** Drop a dish; its people go back to the main dish. */
-  onRemoveDish: (dishId: string) => void;
+  /**
+   * Drop a dish. A plate's people join the main dish; the main's people join
+   * `joinId`, or get a new dish picked for them when it is null.
+   */
+  onRemoveDish: (dishId: string, joinId?: string | null) => void;
   onSameForEveryone: () => void;
 }
 
@@ -118,6 +121,8 @@ export function MealSheet({
   const [note, setNote] = useState('');
   /** People ticked on the "A different dish for…" page. */
   const [picked, setPicked] = useState<string[]>([]);
+  /** Where the main dish's people go when it is removed: another dish, or 'new'. */
+  const [joinTo, setJoinTo] = useState<string>('new');
   const [confirm, setConfirm] = useState<{ kind: 'merge' } | { kind: 'removeDish'; dishId: string } | null>(null);
 
   // A different meal opening starts again on the read view.
@@ -222,6 +227,7 @@ export function MealSheet({
     first,
     danger,
     accent,
+    noChevron,
   }: {
     label: string;
     value?: string;
@@ -230,6 +236,7 @@ export function MealSheet({
     first?: boolean;
     danger?: boolean;
     accent?: boolean;
+    noChevron?: boolean;
   }) => (
     <Pressable
       key={label}
@@ -264,7 +271,7 @@ export function MealSheet({
         </Text>
       ) : null}
       {right}
-      {onPress && !accent && !danger ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} /> : null}
+      {onPress && !accent && !danger && !noChevron ? <Ionicons name="chevron-forward" size={16} color={colors.textMuted} /> : null}
     </Pressable>
   );
 
@@ -306,6 +313,54 @@ export function MealSheet({
   );
 
   const main = dishes.find((x) => x.isMain) ?? dishes[0];
+  const removeConfirm = (dish: SheetDish, actions: DishActions) => {
+    const others = dishes.filter((x) => x.id !== dish.id);
+    const names = namesOf(dish.personIds) || '—';
+    if (!dish.isMain) {
+      return confirmBox(
+        fmt(t.removeDishTitle, { title: dish.title }),
+        fmt(t.removeDishMessage, { names, title: main?.title ?? '' }),
+        t.removeDishConfirm,
+        () => actions.onRemoveDish(dish.id)
+      );
+    }
+    const choices: [string, string][] = [
+      ...others.map((x): [string, string] => [x.id, x.title]),
+      ['new', t.newDishForThem],
+    ];
+    return (
+      <View style={{ gap: 8, borderRadius: radius.card, backgroundColor: colors.bgGrouped, padding: 12 }}>
+        <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.small }}>
+          {fmt(t.removeDishTitle, { title: dish.title })}
+        </Text>
+        <Muted>{fmt(t.whatWillEat, { names })}</Muted>
+        {card(
+          choices.map(([id, label], i) =>
+            row({
+              label,
+              first: i === 0,
+              right: tick(joinTo === id),
+              noChevron: true,
+              onPress: () => setJoinTo(id),
+            })
+          )
+        )}
+        <Muted>{t.noteGoesToo}</Muted>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <Button label={d.common.cancel} kind="secondary" onPress={() => setConfirm(null)} style={{ flex: 1 }} />
+          <Button
+            label={t.removeDishConfirm}
+            onPress={() => {
+              setConfirm(null);
+              actions.onRemoveDish(dish.id, joinTo === 'new' ? null : joinTo);
+            }}
+            style={{ flex: 2 }}
+          />
+        </View>
+      </View>
+    );
+  };
+
   const sheetTitle = multi ? heading : (main?.title ?? heading);
   const sheetSubtitle = multi ? fmt(t.dishesN, { n: dishes.length }) : heading;
 
@@ -369,22 +424,6 @@ export function MealSheet({
           })
         )}
         <Muted>{multi && dishActions ? t.moveHereTip : t.whoEatsTip}</Muted>
-        {multi && dishActions && !pageDish.isMain ? (
-          confirm?.kind === 'removeDish' ? (
-            confirmBox(
-              fmt(t.removeDishTitle, { title: pageDish.title }),
-              fmt(t.removeDishMessage, { names: namesOf(pageDish.personIds) || '—', title: main?.title ?? '' }),
-              t.removeDishConfirm,
-              () => dishActions.onRemoveDish(pageDish.id)
-            )
-          ) : (
-            <LinkButton
-              label={t.removeThisDish}
-              onPress={() => setConfirm({ kind: 'removeDish', dishId: pageDish.id })}
-              textStyle={{ fontSize: fontSize.small, color: colors.danger }}
-            />
-          )
-        ) : null}
       </>
     );
   } else if (page?.kind === 'cook' && pageDish) {
@@ -408,6 +447,7 @@ export function MealSheet({
               label,
               first: i === 0,
               right: current === value ? <Ionicons name="checkmark" size={18} color={colors.text} /> : null,
+              noChevron: true,
               onPress: () =>
                 onSaveDish(
                   pageDish.id,
@@ -590,8 +630,21 @@ export function MealSheet({
                   value: extrasLabel(dish) || t.none,
                   onPress: () => go({ kind: 'extras', dishId: dish.id }),
                 })}
+                {multi && dishActions
+                  ? row({
+                      label: t.removeThisDish,
+                      danger: true,
+                      onPress: () => {
+                        setJoinTo(dishes.find((x) => x.id !== dish.id)?.id ?? 'new');
+                        setConfirm({ kind: 'removeDish', dishId: dish.id });
+                      },
+                    })
+                  : null}
               </>
             )}
+            {confirm?.kind === 'removeDish' && confirm.dishId === dish.id && dishActions ? (
+              <View style={{ marginTop: 8 }}>{removeConfirm(dish, dishActions)}</View>
+            ) : null}
           </View>
         ))}
         {unplaced.length > 0 ? <Muted>{fmt(t.noDishFor, { name: unplaced.map((p) => p.name).join(', ') })}</Muted> : null}
