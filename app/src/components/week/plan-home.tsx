@@ -32,7 +32,7 @@ import { copyEntriesToWeek, weekEntryCount } from '@/lib/plan-copy';
 import { carryOverNotes, tallyCounts, weekRange } from '@/lib/plan-home';
 import { supabase } from '@/lib/supabase';
 import { fonts, fontSize, minTapTarget, radius, screenPadding, tabBarClearance, useTheme } from '@/lib/theme';
-import { localizedTitle } from '@/lib/translations';
+import { withLocalizedTitles } from '@/lib/translations';
 import { useCanonicalIndex } from '@/lib/use-canonical';
 import { splitSlot, weekProgress } from '@/lib/week-page';
 import type { IngredientRow } from '@/lib/worker';
@@ -155,12 +155,7 @@ export function PlanHome() {
         .from('recipes')
         .select('id, title, cover_image_path, tags, ingredients, dish_type, recipe_translations(locale, title)')
         .in('id', recipeIds);
-      const rows = (
-        (recipeRows as (HomeRecipe & { recipe_translations: { locale: string; title: string }[] | null })[]) ?? []
-      ).map(({ recipe_translations, ...r }) => ({
-        ...r,
-        title: localizedTitle({ title: r.title, recipe_translations }, locale),
-      }));
+      const rows = withLocalizedTitles(recipeRows as HomeRecipe[] | null, locale);
       setRecipesById(new Map(rows.map((r) => [r.id, r])));
     }
     setLoaded(true);

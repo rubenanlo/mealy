@@ -8,6 +8,7 @@ import {
   nativeLanguageName,
   translateAndStore,
   translationPending,
+  withLocalizedTitles,
 } from '../translations';
 
 jest.mock('@/lib/supabase', () => ({
@@ -211,5 +212,25 @@ describe('isUsableTranslation', () => {
 describe('nativeLanguageName', () => {
   it('uses the app label for supported locales', () => {
     expect(nativeLanguageName('es')).toBe('Español');
+  });
+});
+
+describe('withLocalizedTitles', () => {
+  it('swaps in the locale title and drops the embed', () => {
+    const rows = withLocalizedTitles(
+      [
+        { id: '1', title: 'Lentejas', recipe_translations: [{ locale: 'en', title: 'Lentils' }] },
+        { id: '2', title: 'Tortilla', recipe_translations: null },
+      ],
+      'en'
+    );
+    expect(rows).toEqual([
+      { id: '1', title: 'Lentils' },
+      { id: '2', title: 'Tortilla' },
+    ]);
+  });
+
+  it('treats a missing result as an empty list', () => {
+    expect(withLocalizedTitles(null, 'es')).toEqual([]);
   });
 });

@@ -748,3 +748,63 @@ export function EmptyState({
     </View>
   );
 }
+
+/**
+ * Pill toggle used for filters. `outline` sits on the page (transparent until
+ * selected); `filled` sits on a card-coloured pill with a border. `tone`
+ * picks the selected fill: ink (neutral) or the brand red (accent).
+ */
+export function FilterChip({
+  label,
+  selected,
+  onPress,
+  variant = 'outline',
+  tone = 'neutral',
+  accessibilityLabel,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+  variant?: 'outline' | 'filled';
+  tone?: 'neutral' | 'accent';
+  accessibilityLabel?: string;
+}) {
+  const { colors } = useTheme();
+  const fill = tone === 'accent' ? colors.accent : colors.text;
+  const ink = tone === 'accent' ? colors.accentText : colors.bg;
+  const filled = variant === 'filled';
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        ...(filled ? { height: 36 } : { minHeight: 36 }),
+        justifyContent: 'center',
+        alignItems: filled ? 'center' : undefined,
+        borderRadius: 999,
+        paddingHorizontal: 14,
+        borderWidth: filled || !selected ? 1 : 0,
+        borderColor: filled && selected ? fill : colors.border,
+        backgroundColor: selected
+          ? fill
+          : pressed
+            ? colors.cardPressed
+            : filled
+              ? colors.card
+              : 'transparent',
+      })}
+    >
+      <Text
+        style={{
+          color: selected ? ink : colors.text,
+          fontSize: filled ? fontSize.meta + 1 : fontSize.meta,
+          fontFamily: fonts.uiMedium,
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}

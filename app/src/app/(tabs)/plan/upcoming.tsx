@@ -22,7 +22,7 @@ import {
   tabBarClearance,
   useTheme,
 } from '@/lib/theme';
-import { localizedTitle } from '@/lib/translations';
+import { withLocalizedTitles } from '@/lib/translations';
 
 /** Read-only list of this week's remaining meals, next one first. */
 export default function UpcomingMealsScreen() {
@@ -72,14 +72,7 @@ export default function UpcomingMealsScreen() {
         .from('recipes')
         .select('id, title, cover_image_path, recipe_translations(locale, title)')
         .in('id', recipeIds);
-      const rows = (
-        (recipeRows as (RecipeLite & {
-          recipe_translations: { locale: string; title: string }[] | null;
-        })[]) ?? []
-      ).map(({ recipe_translations, ...r }) => ({
-        ...r,
-        title: localizedTitle({ title: r.title, recipe_translations }, locale),
-      }));
+      const rows = withLocalizedTitles(recipeRows as RecipeLite[] | null, locale);
       recipesById = new Map(rows.map((r) => [r.id, r]));
     }
     const all = buildCells(

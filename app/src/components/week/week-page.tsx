@@ -64,7 +64,7 @@ import {
   tabBarClearance,
   useTheme,
 } from '@/lib/theme';
-import { localizedTitle } from '@/lib/translations';
+import { withLocalizedTitles } from '@/lib/translations';
 import { useCanonicalIndex } from '@/lib/use-canonical';
 import { weekDeleteSummary } from '@/lib/week-delete';
 import { parseRoutine } from '@/lib/plan-routine';
@@ -244,14 +244,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
           ]);
         if (cancelled) return;
         setPersons((personRows as Person[]) ?? []);
-        setRecipes(
-          (
-            (recipeRows as (RecipeLite & { recipe_translations: { locale: string; title: string }[] | null })[]) ?? []
-          ).map(({ recipe_translations, ...r }) => ({
-            ...r,
-            title: localizedTitle({ title: r.title, recipe_translations }, locale),
-          }))
-        );
+        setRecipes(withLocalizedTitles(recipeRows as RecipeLite[] | null, locale));
         const last = new Map<string, string>();
         for (const row of (historyRows ?? []) as unknown as {
           recipe_id: string | null;

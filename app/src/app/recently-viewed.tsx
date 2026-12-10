@@ -11,7 +11,7 @@ import { useI18n } from '@/lib/i18n';
 import { backOr } from '@/lib/nav';
 import { loadRecentlyViewed, resolveRecentlyViewed } from '@/lib/recently-viewed';
 import { supabase } from '@/lib/supabase';
-import { localizedTitle } from '@/lib/translations';
+import { withLocalizedTitles } from '@/lib/translations';
 import { fonts, minTapTarget, screenPadding, useTheme } from '@/lib/theme';
 
 /** Full "Recently viewed" list behind the Home row's chevron. */
@@ -40,14 +40,7 @@ export default function RecentlyViewedScreen() {
       )
       .eq('household_id', householdId)
       .in('id', ids);
-    const localized = (
-      (recipeRows ?? []) as (RecipeListItem & {
-        recipe_translations?: { locale: string; title: string }[] | null;
-      })[]
-    ).map(({ recipe_translations, ...r }) => ({
-      ...r,
-      title: localizedTitle({ title: r.title, recipe_translations }, locale),
-    }));
+    const localized = withLocalizedTitles(recipeRows as RecipeListItem[] | null, locale);
     setRecipes(resolveRecentlyViewed(ids, localized));
     setLoaded(true);
   }, [userId, householdId, locale]);

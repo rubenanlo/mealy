@@ -11,7 +11,7 @@ import { confirmDestructive, notify } from '@/lib/confirm';
 import { fmt, useI18n } from '@/lib/i18n';
 import { backOr } from '@/lib/nav';
 import { supabase } from '@/lib/supabase';
-import { localizedTitle } from '@/lib/translations';
+import { withLocalizedTitles } from '@/lib/translations';
 import { fonts, minTapTarget, screenPadding, useTheme } from '@/lib/theme';
 
 /** One folder's recipes (spec 2026-08-24). Owner renames/deletes; family views. */
@@ -70,15 +70,7 @@ export default function FolderScreen() {
     // Localize titles at the fetch boundary and drop the embed so state keeps
     // the plain RecipeListItem shape.
     setRecipes(
-      (
-        ((recipeRows ?? []) as (RecipeListItem & {
-          recipe_translations?: { locale: string; title: string }[] | null;
-        })[])
-      )
-        .map(({ recipe_translations, ...r }) => ({
-          ...r,
-          title: localizedTitle({ title: r.title, recipe_translations }, locale),
-        }))
+      withLocalizedTitles(recipeRows as RecipeListItem[] | null, locale)
         .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
     );
     setLoaded(true);
