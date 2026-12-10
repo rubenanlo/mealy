@@ -5,7 +5,7 @@ import { Modal, PanResponder, useWindowDimensions, View } from 'react-native';
 import { Button } from '@/components/ui';
 import { clampFocal, focalToContentPosition, type CoverFocal } from '@/lib/cover-focal';
 import { useI18n } from '@/lib/i18n';
-import { useImageUrl } from '@/lib/media';
+import { useImageSource } from '@/lib/media';
 import { screenPadding, useTheme } from '@/lib/theme';
 
 /** Notion-style free X/Y cover reposition (spec Part 4). Drag moves the
@@ -28,7 +28,7 @@ export function CoverRepositionModal({
   const { width } = useWindowDimensions();
   const frameW = width - screenPadding * 2;
   const frameH = (frameW * 3) / 4;
-  const url = useImageUrl(path);
+  const source = useImageSource(path);
   const [current, setCurrent] = useState<CoverFocal>(focal ?? { x: 0.5, y: 0.5 });
   // The PanResponder below is created exactly once, so its callbacks must not
   // close over React state (a closure would be frozen at mount and every later
@@ -66,9 +66,9 @@ export function CoverRepositionModal({
           {...pan.panHandlers}
           style={{ width: frameW, height: frameH, borderRadius: 8, overflow: 'hidden', backgroundColor: colors.cardPressed }}
         >
-          {url ? (
+          {source ? (
             <Image
-              source={{ uri: url }}
+              source={source}
               style={{ width: '100%', height: '100%' }}
               contentFit="cover"
               contentPosition={focalToContentPosition(current)}

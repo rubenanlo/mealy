@@ -22,7 +22,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useI18n } from '@/lib/i18n';
-import { useImageUrl } from '@/lib/media';
+import { useImageSource } from '@/lib/media';
 
 const MAX_SCALE = 4;
 const DOUBLE_TAP_SCALE = 2.5;
@@ -53,7 +53,7 @@ function ZoomableImage({
   onZoomChange: (zoomed: boolean) => void;
   onRequestClose: () => void;
 }) {
-  const url = useImageUrl(path);
+  const source = useImageSource(path);
   const scale = useSharedValue(1);
   const savedScale = useSharedValue(1);
   const tx = useSharedValue(0);
@@ -143,8 +143,8 @@ function ZoomableImage({
       <Animated.View
         style={[{ width, height, alignItems: 'center', justifyContent: 'center' }, animatedStyle]}
       >
-        {url ? (
-          <Image source={{ uri: url }} style={{ width, height }} contentFit="contain" />
+        {source ? (
+          <Image source={source} style={{ width, height }} contentFit="contain" />
         ) : null}
       </Animated.View>
     </GestureDetector>

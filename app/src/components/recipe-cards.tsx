@@ -9,7 +9,7 @@ import { resolveProteinCategory, type ProteinCategory } from '@/lib/category';
 import { computeRecipeFodmap, recipeFodmapTier } from '@/lib/fodmap';
 import { fmt, useI18n } from '@/lib/i18n';
 import { useCanonicalIndex } from '@/lib/use-canonical';
-import { useImageUrl } from '@/lib/media';
+import { useImageSource } from '@/lib/media';
 import { fonts, fontSize, radius, screenPadding, useTheme } from '@/lib/theme';
 import type { IngredientRow as IngredientData } from '@/lib/worker';
 
@@ -142,7 +142,7 @@ export function RecipeImage({
   iconSize?: number;
 }) {
   const { colors } = useTheme();
-  const url = useImageUrl(path);
+  const source = useImageSource(path);
   return (
     <View
       style={[
@@ -155,8 +155,8 @@ export function RecipeImage({
         style,
       ]}
     >
-      {url ? (
-        <Image source={{ uri: url }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+      {source ? (
+        <Image source={source} style={{ width: '100%', height: '100%' }} contentFit="cover" />
       ) : (
         <Ionicons name="restaurant-outline" size={iconSize} color={colors.textMuted} />
       )}
