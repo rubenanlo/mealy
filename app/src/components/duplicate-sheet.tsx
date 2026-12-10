@@ -37,7 +37,7 @@ export function DuplicateReasonChip({ label }: { label: string }) {
   );
 }
 
-function Thumb({ path, size }: { path: string | null | undefined; size: number }) {
+export function DuplicateThumb({ path, size }: { path: string | null | undefined; size: number }) {
   const { colors } = useTheme();
   const source = useImageSource(path);
   return (
@@ -88,7 +88,7 @@ export function DuplicateSheet({
             <DuplicateReasonChip label={duplicateReasonLabel(match, d, sourceUrl)} />
             <Title>{d.duplicates.alreadySavedTitle}</Title>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Thumb path={coverPath} size={64} />
+              <DuplicateThumb path={coverPath} size={64} />
               <Body style={{ flex: 1, fontFamily: fonts.uiSemi }}>{match.title}</Body>
             </View>
             <Muted>{d.duplicates.alreadySavedBody}</Muted>
@@ -157,7 +157,7 @@ export function DuplicateTitleHint({
         paddingVertical: 8,
       }}
     >
-      <Thumb path={cover} size={40} />
+      <DuplicateThumb path={cover} size={40} />
       <Body style={{ flex: 1, color: '#3A3936' }}>{fmt(d.duplicates.youHave, { title: match.title })}</Body>
       <LinkButton label={d.duplicates.open} onPress={() => onOpen(match.recipeId)} />
     </View>

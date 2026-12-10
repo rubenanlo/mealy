@@ -18,6 +18,7 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 
+import { DuplicateJobCard } from "@/components/duplicate-review";
 import { AddToWeekSheet } from "@/components/add-to-week";
 import { QuickFilters } from "@/components/quick-filters";
 import {
@@ -680,9 +681,13 @@ export default function HomeScreen() {
         {/* Background imports (capture_jobs): running + failed, newest first. */}
         {captureJobs.length > 0 ? (
           <View style={{ gap: 10, marginBottom: 20 }}>
-            {captureJobs.map((job) => (
-              <CaptureJobCard key={job.id} job={job} onChanged={() => void load()} />
-            ))}
+            {captureJobs.map((job) =>
+              job.status === "done" && job.duplicate_of ? (
+                <DuplicateJobCard key={job.id} job={job} onChanged={() => void load()} />
+              ) : (
+                <CaptureJobCard key={job.id} job={job} onChanged={() => void load()} />
+              ),
+            )}
           </View>
         ) : null}
 

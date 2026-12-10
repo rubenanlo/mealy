@@ -24,6 +24,8 @@ export interface CaptureJobRow {
   status: CaptureJobStatus;
   error: string | null;
   recipe_id: string | null;
+  /** Done imports that look like a recipe already saved (duplicate safeguard). */
+  duplicate_of?: string | null;
   created_at: string;
 }
 
@@ -153,13 +155,24 @@ export function retriggerStaleJobs(jobs: CaptureJobRow[], nowMs: number = Date.n
   }
 }
 
-/** Jobs the library should surface: anything not finished. */
+/**
+ * Jobs the library should surface: anything not finished, plus finished
+ * imports that look like a recipe already saved and await "keep both?".
+ */
 export async function loadActiveCaptureJobs(householdId: string): Promise<CaptureJobRow[]> {
   const { data } = await supabase
     .from('capture_jobs')
-    .select('id, kind, input, status, error, recipe_id, created_at')
+    .select('id, kind, input, status, error, recipe_id, duplicate_of, created_at')
     .eq('household_id', householdId)
-    .in('status', ['pending', 'processing', 'failed'])
+    .or('status.in.(pending,processing,failed),and(status.eq.done,duplicate_of.not.is.null)')
     .order('created_at', { ascending: false });
-  return (data as CaptureJobRow[]) ?? [];
+  return ((data as CaptureJobRow[]) ?? []).filter(
+    // A duplicate whose new recipe is gone (deleted elsewhere) has nothing to ask.
+    (j) => j.status !== 'done' || j.recipe_id != null
+  );
+}
+
+/** "Keep both": the import stays as its own recipe; the question goes away. */
+export async function keepDuplicate(jobId: string): Promise<void> {
+  await supabase.from('capture_jobs').update({ duplicate_of: null }).eq('id', jobId);
 }

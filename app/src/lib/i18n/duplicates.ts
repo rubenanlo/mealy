@@ -1,6 +1,19 @@
 // Strings for the duplicate-recipe safeguard ("this looks like one you have").
 
 const en = {
+  justImported: 'Just imported · {source}',
+  alreadyHaveSince: 'You already have {title}, saved {date}, used in {plans} plans.',
+  compare: 'Compare',
+  keepBoth: 'Keep both',
+  compareTitle: 'These look like the same recipe',
+  tagNew: 'New',
+  tagYours: 'Yours',
+  counts: '{ingredients} ingredients · {steps} steps',
+  usage: 'In {plans} plans · {folders} folders',
+  keepMineHint: 'Keeping yours keeps your plans and folders. Steps or a source link only the new one has get added to yours.',
+  keepMine: 'Keep mine, drop the new one',
+  openNewFirst: 'Open the new one first',
+  dropFailed: 'Could not remove the new copy. Try again.',
   reasonLink: 'Same link',
   reasonReel: 'Same Instagram reel',
   reasonTitle: 'Same title as one you have',
@@ -15,6 +28,19 @@ const en = {
 };
 
 const es: typeof en = {
+  justImported: 'Recién importada · {source}',
+  alreadyHaveSince: 'Ya tienes {title}, guardada el {date}, usada en {plans} planes.',
+  compare: 'Comparar',
+  keepBoth: 'Quedarme con las dos',
+  compareTitle: 'Parecen la misma receta',
+  tagNew: 'Nueva',
+  tagYours: 'La tuya',
+  counts: '{ingredients} ingredientes · {steps} pasos',
+  usage: 'En {plans} planes · {folders} carpetas',
+  keepMineHint: 'Si te quedas con la tuya, conservas tus planes y carpetas. Los pasos o el enlace que solo tenga la nueva se añaden a la tuya.',
+  keepMine: 'Quedarme con la mía y borrar la nueva',
+  openNewFirst: 'Ver antes la nueva',
+  dropFailed: 'No se pudo borrar la copia nueva. Inténtalo otra vez.',
   reasonLink: 'Mismo enlace',
   reasonReel: 'Mismo reel de Instagram',
   reasonTitle: 'Mismo título que una que ya tienes',
@@ -29,6 +55,19 @@ const es: typeof en = {
 };
 
 const fr: typeof en = {
+  justImported: 'Importée à l’instant · {source}',
+  alreadyHaveSince: 'Vous avez déjà {title}, enregistrée le {date}, utilisée dans {plans} menus.',
+  compare: 'Comparer',
+  keepBoth: 'Garder les deux',
+  compareTitle: 'Ces recettes semblent identiques',
+  tagNew: 'Nouvelle',
+  tagYours: 'La vôtre',
+  counts: '{ingredients} ingrédients · {steps} étapes',
+  usage: 'Dans {plans} menus · {folders} dossiers',
+  keepMineHint: 'Garder la vôtre conserve vos menus et dossiers. Les étapes ou le lien que seule la nouvelle possède sont ajoutés à la vôtre.',
+  keepMine: 'Garder la mienne, supprimer la nouvelle',
+  openNewFirst: 'Voir d’abord la nouvelle',
+  dropFailed: 'Impossible de supprimer la nouvelle copie. Réessayez.',
   reasonLink: 'Même lien',
   reasonReel: 'Même reel Instagram',
   reasonTitle: 'Même titre qu’une recette existante',
@@ -43,6 +82,19 @@ const fr: typeof en = {
 };
 
 const it: typeof en = {
+  justImported: 'Appena importata · {source}',
+  alreadyHaveSince: 'Hai già {title}, salvata il {date}, usata in {plans} piani.',
+  compare: 'Confronta',
+  keepBoth: 'Tienile entrambe',
+  compareTitle: 'Sembrano la stessa ricetta',
+  tagNew: 'Nuova',
+  tagYours: 'La tua',
+  counts: '{ingredients} ingredienti · {steps} passaggi',
+  usage: 'In {plans} piani · {folders} cartelle',
+  keepMineHint: 'Tenendo la tua mantieni piani e cartelle. I passaggi o il link che ha solo la nuova vengono aggiunti alla tua.',
+  keepMine: 'Tieni la mia, elimina la nuova',
+  openNewFirst: 'Apri prima la nuova',
+  dropFailed: 'Impossibile eliminare la nuova copia. Riprova.',
   reasonLink: 'Stesso link',
   reasonReel: 'Stesso reel di Instagram',
   reasonTitle: 'Stesso titolo di una che hai già',
