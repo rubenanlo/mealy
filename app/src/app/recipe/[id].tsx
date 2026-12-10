@@ -1479,7 +1479,7 @@ export default function RecipeSheetScreen() {
           <View style={{ padding: screenPadding, gap: 14 }}>
             {titleDraft !== null ? (
               <View style={{ gap: 12 }}>
-                <Field value={titleDraft} onChangeText={setTitleDraft} />
+                <Field value={titleDraft} onChangeText={setTitleDraft} accessibilityLabel={d.recipe.editTitleA11y} />
                 <Button
                   label={d.common.save}
                   onPress={() =>
@@ -1952,7 +1952,12 @@ export default function RecipeSheetScreen() {
                         onRemove={(idx) => setStepsDraft(removeItem(stepsDraft, idx))}
                       />
                     </View>
-                    <Field value={step} onChangeText={(v) => setStepsDraft(updateItem(stepsDraft, i, v))} multiline />
+                    <Field
+                      value={step}
+                      onChangeText={(v) => setStepsDraft(updateItem(stepsDraft, i, v))}
+                      multiline
+                      accessibilityLabel={fmt(d.recipe.stepN, { n: i + 1 })}
+                    />
                   </View>
                 ))}
                 <Button label={d.recipe.addStep} kind="secondary" onPress={() => setStepsDraft([...stepsDraft, ''])} />
@@ -2219,18 +2224,21 @@ export default function RecipeSheetScreen() {
             value={details.servings}
             onChangeText={(v) => setDetails({ ...details, servings: v })}
             keyboardType="number-pad"
+            accessibilityLabel={d.recipe.servings}
           />
           <Eyebrow>{d.recipe.prepMinLabel}</Eyebrow>
           <Field
             value={details.prep}
             onChangeText={(v) => setDetails({ ...details, prep: v })}
             keyboardType="number-pad"
+            accessibilityLabel={d.recipe.prepMinLabel}
           />
           <Eyebrow>{d.recipe.cookMinLabel}</Eyebrow>
           <Field
             value={details.cook}
             onChangeText={(v) => setDetails({ ...details, cook: v })}
             keyboardType="number-pad"
+            accessibilityLabel={d.recipe.cookMinLabel}
           />
           <Button label={d.common.save} onPress={() => void saveDetails()} />
           <Button label={d.common.cancel} kind="secondary" onPress={() => setDetailsOpen(false)} />

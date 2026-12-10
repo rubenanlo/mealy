@@ -512,6 +512,9 @@ export function Field({
   const input = (
     <TextInput
       placeholderTextColor={colors.textMuted}
+      // The placeholder vanishes once there is text; keep it as the
+      // field's name for screen readers unless a caller names it.
+      accessibilityLabel={props.placeholder}
       {...props}
       onFocus={(e) => {
         setFocused(true);

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Platform } from 'react-native';
 
 import { ai } from '@/lib/i18n/ai';
 import { aiPlan } from '@/lib/i18n/aiPlan';
@@ -197,6 +198,14 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, []);
+
+  // Web: keep <html lang> in step so screen readers pick the right voice
+  // and pronunciation (WCAG 3.1.1). The SPA export ships lang="en".
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
 
   const setLocale = useCallback(async (next: Locale) => {
     setLocaleState(next);
