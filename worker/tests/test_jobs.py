@@ -67,12 +67,15 @@ class FakeDb:
         self.member = member
         self.inserts: list[tuple[str, object]] = []
         self.updates: list[tuple[str, dict, dict]] = []
+        self.library: list[dict] = []
 
     async def select(self, table, match, columns="*"):
         if table == "capture_jobs":
             return [self.job] if self.job else []
         if table == "household_members":
             return [{"user_id": "u-1"}] if self.member else []
+        if table == "recipes":
+            return self.library
         return []
 
     async def insert(self, table, rows, returning=False):
@@ -135,6 +138,23 @@ async def test_happy_path_persists_and_marks_done(fake_db, monkeypatch):
     assert statuses == ["processing", "done"]
     done = fake_db.updates[-1][2]
     assert done["recipe_id"] == "recipe-1"
+    assert "duplicate_of" not in done
+
+
+async def test_flags_an_import_that_duplicates_a_saved_recipe(fake_db, monkeypatch):
+    async def fake_ingest(db, job):
+        return _result()
+
+    fake_db.library = [
+        {"id": "recipe-1", "title": "Tarte"},  # the import itself
+        {"id": "old", "title": "Saved", "recipe_sources": [{"url": "https://www.instagram.com/reel/x/?igsh=1"}]},
+    ]
+    monkeypatch.setattr(jobs, "_ingest", fake_ingest)
+    await jobs.run_capture_job("job-1", "u-1")
+
+    done = fake_db.updates[-1][2]
+    assert done["status"] == "done"
+    assert done["duplicate_of"] == "old"
 
 
 async def test_no_canonical_marks_failed_no_recipe(fake_db, monkeypatch):

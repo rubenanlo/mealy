@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from .db import SupabaseDb
+from .duplicates import find_duplicate
 from .ingest.media import ingest_images, ingest_pdf
 from .ingest.social import ingest_social
 from .ingest.url import ingest_url
@@ -112,6 +113,30 @@ async def _ingest(db: SupabaseDb, job: dict) -> IngestResult:
     )
 
 
+LIBRARY_COLUMNS = (
+    "id,title,variant_of,ingredients,recipe_translations(title,ingredients),recipe_sources(url)"
+)
+
+
+async def _find_existing(
+    db: SupabaseDb, household_id: str, recipe_id: str, recipe: dict, source: dict
+) -> str | None:
+    """Id of a recipe the household already has that this import duplicates
+    (see duplicates.py). Best effort: never fails the capture."""
+    try:
+        library = await db.select("recipes", {"household_id": household_id}, LIBRARY_COLUMNS)
+        match = find_duplicate(
+            title=recipe.get("title"),
+            url=source.get("url"),
+            ingredient_names=[(i or {}).get("name") or "" for i in recipe.get("ingredients") or []],
+            library=library,
+            exclude_id=recipe_id,
+        )
+        return match.recipe_id if match else None
+    except Exception:  # noqa: BLE001 — the check never blocks an import
+        return None
+
+
 async def _store_translations(db: SupabaseDb, recipe_id: str, recipe: dict) -> None:
     """Best-effort derived translation layer; the caller swallows failures."""
     reply = await translate_recipe(
@@ -189,10 +214,15 @@ async def run_capture_job(job_id: str, user_id: str) -> None:
         await db.insert("recipe_sources", {**source, "recipe_id": recipe_id})
         if images:
             await db.insert("recipe_images", [{**img, "recipe_id": recipe_id} for img in images])
-        # Done as soon as the recipe exists — the library card clears now.
+        duplicate_of = await _find_existing(db, job["household_id"], recipe_id, recipe, source)
+        # Done as soon as the recipe exists — the library card clears now
+        # (or asks "keep both?" when it looks like one already saved).
         # Translations are a derived layer and must never hold the capture up
         # (parity with the app's queueRecipeTranslation fire-and-forget).
-        await _mark(db, job_id, {"status": "done", "recipe_id": recipe_id})
+        done = {"status": "done", "recipe_id": recipe_id}
+        if duplicate_of:
+            done["duplicate_of"] = duplicate_of
+        await _mark(db, job_id, done)
         try:
             await _store_translations(db, recipe_id, {**recipe, "ingredients": result.canonical.ingredients})
         except Exception:  # noqa: BLE001 — translations never fail the capture
