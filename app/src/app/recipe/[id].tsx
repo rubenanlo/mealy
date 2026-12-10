@@ -103,7 +103,9 @@ import {
   languageDisplayName,
   languageOptions,
   localizeContent,
+  missingTranslationLocales,
   queueRecipeTranslation,
+  translateAndStore,
   translationPending,
   type TranslationRow,
 } from '@/lib/translations';
@@ -470,6 +472,10 @@ export default function RecipeSheetScreen() {
   const [translations, setTranslations] = useState<
     (TranslationRow & { translated_at: string | null })[]
   >([]);
+  /** Recipe id whose translation rows are loaded (guards the heal below). */
+  const [translationsFor, setTranslationsFor] = useState<string | null>(null);
+  /** Recipe ids already re-translated on this screen (once each). */
+  const healedRef = useRef<Set<string>>(new Set());
   /** Live "who eats this" servings for this week's plan (null = not planned). */
   const [livePlanServings, setLivePlanServings] = useState<number | null>(null);
   /** Whole dish (false) or only the opening person's share (true), see planShare. */
@@ -684,6 +690,7 @@ export default function RecipeSheetScreen() {
       (((folderLinks.data ?? []) as { folder_id: string }[])).some((l) => mine.has(l.folder_id))
     );
     setTranslations((t.data as (TranslationRow & { translated_at: string | null })[] | null) ?? []);
+    if (!t.error) setTranslationsFor(id);
     if (weekPlan.data) {
       // Live meal servings: reflects who eats this right now, so quantities
       // rescale immediately when people/guests are added to the meal.
@@ -833,6 +840,26 @@ export default function RecipeSheetScreen() {
     }, 4000);
     return () => clearTimeout(timer);
   }, [id, locale, awaitingTranslation, translatePolls]);
+
+  // Heal translation gaps once per visit: a language with no fresh row (never
+  // made, or lost when the source language was corrected) is regenerated
+  // with the rest, then the rows are reloaded so the language sheet fills in.
+  useEffect(() => {
+    if (!recipe || translationsFor !== recipe.id || healedRef.current.has(recipe.id)) return;
+    if (recipe.steps.length === 0 && recipe.ingredients.length === 0) return;
+    if (missingTranslationLocales(recipe.language, usableLocales).length === 0) return;
+    healedRef.current.add(recipe.id);
+    void translateAndStore(recipe.id, {
+      title: recipe.title,
+      language: recipe.language,
+      ingredients: recipe.ingredients,
+      steps: recipe.steps,
+    })
+      .then((ok) => (ok ? load() : undefined))
+      .catch(() => {});
+    // usableLocales is derived from recipe + translations, both listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recipe, translations, translationsFor, load]);
 
   // Resolve ingredient→canonical matches + who has a FODMAP mode enabled.
   const loadMatches = useCallback(async () => {

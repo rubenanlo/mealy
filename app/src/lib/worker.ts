@@ -470,13 +470,29 @@ async function postAi<T>(path: string, body: unknown): Promise<T | null> {
   }
 }
 
+/**
+ * Which language the AI writes its own words in. The worker answers in the
+ * language the cook typed; `uiLanguage` (the Settings language) is the
+ * fallback when that can't be told, and `replyLanguage` forces it for
+ * requests the app writes itself.
+ */
+export interface AiReplyLanguage {
+  uiLanguage?: string;
+  replyLanguage?: string;
+}
+
+function replyLanguageBody(lang: AiReplyLanguage = {}) {
+  return { ui_language: lang.uiLanguage ?? null, reply_language: lang.replyLanguage ?? null };
+}
+
 /** Ask the worker to rewrite the recipe for the cook's change. Null on failure. */
 export async function aiEditRecipe(
   recipe: AiRecipeContext,
   request: string,
-  history: AiChatTurn[] = []
+  history: AiChatTurn[] = [],
+  lang: AiReplyLanguage = {}
 ): Promise<AiEditResult | null> {
-  const reply = await postAi<AiEditResult>('/ai/edit', { ...recipe, request, history });
+  const reply = await postAi<AiEditResult>('/ai/edit', { ...recipe, request, history, ...replyLanguageBody(lang) });
   if (!reply || !Array.isArray(reply.ingredients) || !Array.isArray(reply.steps)) return null;
   return reply;
 }
@@ -485,9 +501,10 @@ export async function aiEditRecipe(
 export async function aiAskRecipe(
   recipe: AiRecipeContext,
   question: string,
-  history: AiChatTurn[] = []
+  history: AiChatTurn[] = [],
+  lang: AiReplyLanguage = {}
 ): Promise<AiAskResult | null> {
-  const reply = await postAi<AiAskResult>('/ai/ask', { ...recipe, question, history });
+  const reply = await postAi<AiAskResult>('/ai/ask', { ...recipe, question, history, ...replyLanguageBody(lang) });
   if (!reply || typeof reply.answer !== 'string') return null;
   return reply;
 }
