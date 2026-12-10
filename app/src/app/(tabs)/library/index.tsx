@@ -767,12 +767,8 @@ export default function HomeScreen() {
                       params: { id, planServings: String(servings) },
                     })
                   }
-                  onPressCell={(cell) =>
-                    router.push({
-                      pathname: "/plan/detail",
-                      params: { week: cell.weekIso ?? weekIso },
-                    })
-                  }
+                  // No onPressCell: on Home, tapping a card opens its recipe
+                  // (or does nothing for a meal without one).
                   onPlanMore={() => router.navigate("/plan")}
                 />
                 <Hairline />

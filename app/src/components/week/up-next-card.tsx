@@ -13,7 +13,9 @@ import { fonts, fontSize, radius, screenPadding, useTheme } from '@/lib/theme';
 
 /**
  * The next meal, large: cover, when, the dish and its sides, who eats, and
- * an Open recipe button. Tapping the card itself opens its week.
+ * an Open recipe button. Tapping the card itself runs `onPress` when given
+ * (Meal plans: open its week); without it the card opens its recipe, and a
+ * meal with no recipe (added by hand) is not tappable.
  */
 export function UpNextCard({
   cell,
@@ -28,7 +30,7 @@ export function UpNextCard({
   /** Shows the "Up next" badge (only the first card of the carousel). */
   first?: boolean;
   onOpenRecipe: (recipeId: string, servings: number) => void;
-  onPress: () => void;
+  onPress?: () => void;
 }) {
   const dishes = cell.dishes ?? [];
   if (dishes.length > 1) {
@@ -48,7 +50,7 @@ function UpNextSingle({
   when: string;
   first: boolean;
   onOpenRecipe: (recipeId: string, servings: number) => void;
-  onPress: () => void;
+  onPress?: () => void;
 }) {
   const { colors } = useTheme();
   const { d } = useI18n();
@@ -61,11 +63,14 @@ function UpNextSingle({
     eaters.length > 0 ? eaters.join(', ') : null,
     mainServings ? fmt(d.plan.serves, { n: mainServings }) : null,
   ].filter(Boolean);
+  const openMain = mainRecipe ? () => onOpenRecipe(mainRecipe, mainServings ?? 1) : undefined;
+  const cardPress = onPress ?? openMain;
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={cardPress ? 'button' : undefined}
       accessibilityLabel={`${t.upNext}: ${when}, ${cell.titles.join(', ')}`}
-      onPress={onPress}
+      onPress={cardPress}
+      disabled={!cardPress}
       style={({ pressed }) => ({
         flex: 1,
         borderRadius: radius.card * 2,
@@ -94,11 +99,11 @@ function UpNextSingle({
           ) : null}
         </Text>
         {meta.length > 0 ? <Muted>{meta.join(' · ')}</Muted> : null}
-        {mainRecipe ? (
+        {openMain ? (
           <Button
             label={t.openRecipe}
             kind="secondary"
-            onPress={() => onOpenRecipe(mainRecipe, mainServings ?? 1)}
+            onPress={openMain}
             style={{ marginTop: 'auto' }}
           />
         ) : null}
@@ -341,7 +346,8 @@ export function UpNextCarousel({
 }: {
   cells: UpcomingCell[];
   onOpenRecipe: (recipeId: string, servings: number) => void;
-  onPressCell: (cell: UpcomingCell) => void;
+  /** Tap on a card. Left out, a card opens its recipe (or does nothing without one). */
+  onPressCell?: (cell: UpcomingCell) => void;
   onPlanMore: () => void;
 }) {
   const { colors } = useTheme();
@@ -370,7 +376,7 @@ export function UpNextCarousel({
               when={mealWhen(cell)}
               first={i === 0}
               onOpenRecipe={onOpenRecipe}
-              onPress={() => onPressCell(cell)}
+              onPress={onPressCell ? () => onPressCell(cell) : undefined}
             />
           </View>
         ))}
