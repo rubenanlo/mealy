@@ -9,6 +9,7 @@ import { auth } from '@/lib/i18n/auth';
 import { capture } from '@/lib/i18n/capture';
 import { common } from '@/lib/i18n/common';
 import { components } from '@/lib/i18n/components';
+import { duplicates } from '@/lib/i18n/duplicates';
 import { fodmapCheck } from '@/lib/i18n/fodmapCheck';
 import { groceries } from '@/lib/i18n/groceries';
 import { library } from '@/lib/i18n/library';
@@ -50,6 +51,7 @@ export const dictionaries = {
     search: search.en,
     groceries: groceries.en,
     capture: capture.en,
+    duplicates: duplicates.en,
     onboarding: onboarding.en,
     person: person.en,
     mealPrefs: mealPrefs.en,
@@ -74,6 +76,7 @@ export const dictionaries = {
     search: search.es,
     groceries: groceries.es,
     capture: capture.es,
+    duplicates: duplicates.es,
     onboarding: onboarding.es,
     person: person.es,
     mealPrefs: mealPrefs.es,
@@ -98,6 +101,7 @@ export const dictionaries = {
     search: search.fr,
     groceries: groceries.fr,
     capture: capture.fr,
+    duplicates: duplicates.fr,
     onboarding: onboarding.fr,
     person: person.fr,
     mealPrefs: mealPrefs.fr,
@@ -122,6 +126,7 @@ export const dictionaries = {
     search: search.it,
     groceries: groceries.it,
     capture: capture.it,
+    duplicates: duplicates.it,
     onboarding: onboarding.it,
     person: person.it,
     mealPrefs: mealPrefs.it,

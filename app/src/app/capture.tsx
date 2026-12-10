@@ -7,9 +7,12 @@ import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { DuplicateSheet } from '@/components/duplicate-sheet';
 import { Body, Button, Eyebrow, Field, Muted, Title } from '@/components/ui';
 import { useHousehold } from '@/lib/auth';
 import { createCaptureJob, createMediaCaptureJob } from '@/lib/capture-jobs';
+import { findDuplicate, type DuplicateMatch } from '@/lib/duplicates';
+import { loadDuplicateLibrary } from '@/lib/duplicates-data';
 import { fmt, useI18n } from '@/lib/i18n';
 import { backOr } from '@/lib/nav';
 import { createBlankRecipe } from '@/lib/recipes';
@@ -21,6 +24,7 @@ import {
   captureFromText,
   captureFromUrl,
   detectCaptureKind,
+  extractCaptureUrl,
   type CaptureOutcome,
   type MediaAsset,
 } from '@/lib/worker';
@@ -46,6 +50,13 @@ export default function CaptureScreen() {
   // one tap pastes it. hasUrlAsync never triggers the iOS paste prompt —
   // that only appears when the user actually taps the button.
   const [clipboardHasUrl, setClipboardHasUrl] = useState(false);
+  // Link already in the library: ask before importing a second copy.
+  const [duplicate, setDuplicate] = useState<{
+    match: DuplicateMatch;
+    coverPath: string | null;
+    url: string;
+    proceed: () => void;
+  } | null>(null);
 
   useEffect(() => {
     Clipboard.hasUrlAsync()
@@ -131,6 +142,38 @@ export default function CaptureScreen() {
    * recipe to fill its slot.
    */
   const capturePasted = () => {
+    void checkLinkThen(capturePastedNow);
+  };
+
+  /**
+   * Same link or reel already saved? Show the "You already saved this" sheet
+   * instead of importing. Best effort: if the check fails, import as usual.
+   */
+  const checkLinkThen = async (proceed: () => void) => {
+    if (detectCaptureKind(input) === 'text') {
+      proceed();
+      return;
+    }
+    const url = extractCaptureUrl(input) ?? input.trim();
+    setBusy(true);
+    setError(null);
+    try {
+      const library = await loadDuplicateLibrary(membership.householdId);
+      const match = findDuplicate({ url }, library);
+      if (match) {
+        const hit = library.find((r) => r.id === match.recipeId);
+        setDuplicate({ match, coverPath: hit?.cover_image_path ?? null, url, proceed });
+        setBusy(false);
+        return;
+      }
+    } catch {
+      // The duplicate check never blocks an import.
+    }
+    setBusy(false);
+    proceed();
+  };
+
+  const capturePastedNow = () => {
     if (assigning) {
       const kind = detectCaptureKind(input);
       void run((ctx) =>
@@ -286,6 +329,23 @@ export default function CaptureScreen() {
           {busy ? <Muted>{d.capture.analyzing}</Muted> : null}
           <Button label={d.common.cancel} kind="secondary" onPress={() => backOr('/(tabs)/library')} disabled={busy} />
         </ScrollView>
+        <DuplicateSheet
+          visible={duplicate != null}
+          match={duplicate?.match ?? null}
+          coverPath={duplicate?.coverPath}
+          sourceUrl={duplicate?.url}
+          onClose={() => setDuplicate(null)}
+          onOpenMine={() => {
+            const id = duplicate?.match.recipeId;
+            setDuplicate(null);
+            if (id) router.replace({ pathname: '/recipe/[id]', params: { id, ...assignParams() } });
+          }}
+          onImportAnyway={() => {
+            const proceed = duplicate?.proceed;
+            setDuplicate(null);
+            proceed?.();
+          }}
+        />
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

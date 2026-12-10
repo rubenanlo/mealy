@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { DuplicateTitleHint } from '@/components/duplicate-sheet';
 import { AddToWeekSheet } from '@/components/add-to-week';
 import { AskChatSheet, EditChatSheet, ManageVersionSheet, UnitsSheet } from '@/components/ai-assist';
 import { LanguageChip, LanguageSheet } from '@/components/language-sheet';
@@ -1504,6 +1505,12 @@ export default function RecipeSheetScreen() {
             {titleDraft !== null ? (
               <View style={{ gap: 12 }}>
                 <Field value={titleDraft} onChangeText={setTitleDraft} accessibilityLabel={d.recipe.editTitleA11y} />
+                <DuplicateTitleHint
+                  householdId={householdId}
+                  title={titleDraft}
+                  excludeId={recipe.variant_of ?? recipe.id}
+                  onOpen={(otherId) => router.push({ pathname: '/recipe/[id]', params: { id: otherId } })}
+                />
                 <Button
                   label={d.common.save}
                   onPress={() =>
