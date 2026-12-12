@@ -24,10 +24,16 @@ export function ScaleSwitch({
   factor,
   onPick,
   onOther,
+  planPeople = null,
+  onPickPlan,
 }: {
+  /** null = default: the planned meal's people if there are any, else ×1. */
   factor: number | null;
   onPick: (factor: number) => void;
   onOther: () => void;
+  /** People eating the planned meal this recipe was opened from. */
+  planPeople?: number | null;
+  onPickPlan?: () => void;
 }) {
   const { colors } = useTheme();
   const { d } = useI18n();
@@ -61,7 +67,12 @@ export function ScaleSwitch({
       accessibilityLabel={d.cooking.scaleA11y}
       style={{ flexDirection: 'row', backgroundColor: colors.bgGrouped, borderRadius: 10, padding: 3 }}
     >
-      {SCALE_STEPS.map((f) => segment(`×${formatFactor(f)}`, factor === null ? f === 1 : factor === f, () => onPick(f)))}
+      {planPeople != null && onPickPlan
+        ? segment(fmt(d.cooking.scaleFor, { n: planPeople }), factor === null, onPickPlan, fmt(d.cooking.scalePlanA11y, { n: planPeople }))
+        : null}
+      {SCALE_STEPS.map((f) =>
+        segment(`×${formatFactor(f)}`, factor === null ? planPeople == null && f === 1 : factor === f, () => onPick(f))
+      )}
       {segment(isStep || factor === null ? d.cooking.scaleOther : `×${formatFactor(factor)}`, factor !== null && !isStep, onOther)}
     </View>
   );

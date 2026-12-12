@@ -1900,8 +1900,12 @@ export default function RecipeSheetScreen() {
                   {recipe.servings ? (
                     <ScaleSwitch
                       factor={scalePick}
-                      onPick={(f) => setScalePick(f === 1 ? null : f)}
+                      // With a planned meal, ×1 means "as written" and the
+                      // "For N" segment (the meal's people) is the default.
+                      onPick={(f) => setScalePick(f === 1 && planServings == null ? null : f)}
                       onOther={() => setScaleSheetOpen(true)}
+                      planPeople={planFactor ? planServings : null}
+                      onPickPlan={() => setScalePick(null)}
                     />
                   ) : null}
                   {pickedScale && recipe.servings ? (
