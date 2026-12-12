@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { StepText, TimerTray, stepTimerChips, useStartTimer } from '@/components/timers';
 import { Button, Hairline } from '@/components/ui';
 import { fmt, useI18n } from '@/lib/i18n';
 import { amountLabel, type StepIngredientMap } from '@/lib/step-ingredients';
@@ -16,7 +17,8 @@ const KEEP_AWAKE_TAG = 'mealy-cook-mode';
  * Full-screen cook mode: one step per screen in large type, the step's own
  * ingredients first ("You need"), big Back / Next, and the whole list in a
  * drawer that peeks from the bottom. Keeps the screen awake while open.
- * Ticks live only while cook mode is open.
+ * Ticks and the reached step are shared with the recipe page (Phase 1
+ * cross-off), and the step's times can start kitchen timers.
  */
 export function CookMode({
   visible,
@@ -26,6 +28,12 @@ export function CookMode({
   ingredients,
   map,
   servingsLabel,
+  recipeId,
+  startIndex = 0,
+  ticked,
+  onToggleIngredient,
+  onReachStep,
+  onFinish,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -34,19 +42,27 @@ export function CookMode({
   ingredients: IngredientData[];
   map: StepIngredientMap;
   servingsLabel: string | null;
+  recipeId: string | null;
+  /** Step to open on (where the cook left off). */
+  startIndex?: number;
+  ticked: Set<number>;
+  onToggleIngredient: (i: number) => void;
+  /** Called when the cook moves to step i: earlier steps count as done. */
+  onReachStep: (i: number) => void;
+  /** Done cooking: every step counts as done. */
+  onFinish: () => void;
 }) {
   const { colors, dark } = useTheme();
   const { d } = useI18n();
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(0);
-  const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const startTimer = useStartTimer();
 
-  // Fresh start each time it opens; the screen stays on while it is open.
+  // Opens where the cook left off; the screen stays on while it is open.
   useEffect(() => {
     if (!visible) return;
-    setIndex(0);
-    setTicked(new Set());
+    setIndex(Math.min(Math.max(0, startIndex), Math.max(0, steps.length - 1)));
     setDrawerOpen(false);
     activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
     return () => {
@@ -56,6 +72,7 @@ export function CookMode({
         // Web without the Wake Lock API: nothing to release.
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
   const total = steps.length;
@@ -63,13 +80,13 @@ export function CookMode({
   const need = map.byStep[index] ?? [];
   const last = index >= total - 1;
 
-  const toggle = (i: number) =>
-    setTicked((prev) => {
-      const next = new Set(prev);
-      if (next.has(i)) next.delete(i);
-      else next.add(i);
-      return next;
-    });
+  const toggle = onToggleIngredient;
+  const goTo = (i: number) => {
+    setIndex(i);
+    onReachStep(i);
+  };
+  const timerCtx = { recipeTitle: title, recipeId, step: index + 1 };
+  const chips = stepTimerChips(step);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen">
@@ -108,6 +125,7 @@ export function CookMode({
             </Text>
             <View style={{ width: 44 }} />
           </View>
+          <TimerTray compact />
           <View style={{ flexDirection: 'row', gap: 4 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
             {steps.map((_, i) => (
               <View
@@ -156,18 +174,52 @@ export function CookMode({
               })}
             </View>
           ) : null}
-          <Text style={{ color: colors.text, fontSize: 22, lineHeight: 32, fontFamily: fonts.ui }}>{step}</Text>
+          <StepText text={step} ctx={timerCtx} style={{ fontSize: 22, lineHeight: 32 }} />
+          {chips.length > 0 ? (
+            <View style={{ gap: 8 }}>
+              {chips.map((c, n) => (
+                <Pressable
+                  key={`${c.label}-${n}`}
+                  accessibilityRole="button"
+                  onPress={() => startTimer(timerCtx, c.label, c.seconds)}
+                  style={({ pressed }) => ({
+                    minHeight: 48,
+                    borderRadius: radius.control,
+                    borderWidth: 1.5,
+                    borderColor: colors.accent,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <Ionicons name="timer-outline" size={18} color={colors.accent} />
+                  <Text style={{ color: colors.accent, fontSize: fontSize.base, fontFamily: fonts.uiSemi }}>
+                    {fmt(d.cooking.startStepTimer, { time: c.label })}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Button
               label={d.recipe.prevStep}
               kind="secondary"
               disabled={index === 0}
-              onPress={() => setIndex((i) => Math.max(0, i - 1))}
+              onPress={() => goTo(Math.max(0, index - 1))}
               style={{ flexBasis: 110 }}
             />
             <Button
               label={last ? d.recipe.doneCooking : d.recipe.nextStep}
-              onPress={() => (last ? onClose() : setIndex((i) => Math.min(total - 1, i + 1)))}
+              onPress={() => {
+                if (last) {
+                  onFinish();
+                  onClose();
+                } else {
+                  goTo(Math.min(total - 1, index + 1));
+                }
+              }}
               style={{ flex: 1 }}
             />
           </View>

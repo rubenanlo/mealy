@@ -4,6 +4,7 @@ import { Text, View } from 'react-native';
 import { useI18n } from '@/lib/i18n';
 import { fonts, fontSize, useTheme } from '@/lib/theme';
 import type { IngredientRow as IngredientData } from '@/lib/worker';
+import { amountText } from '@/lib/kitchen-amount';
 
 /**
  * One structured ingredient: name left, quantity right in tabular figures,
@@ -24,14 +25,18 @@ export function IngredientRow({
   ingredient,
   marker = null,
   estimated = false,
+  struck = false,
 }: {
   ingredient: IngredientData;
   marker?: IngredientMarker;
   estimated?: boolean;
+  /** Crossed off while cooking (Phase 1). */
+  struck?: boolean;
 }) {
   const { colors, dark } = useTheme();
   const { d } = useI18n();
-  const quantity = [ingredient.quantity, ingredient.unit].filter((v) => v != null).join(' ');
+  // Fractions for spoons, cups and counts ("1½ tsp"), decimals for metric.
+  const quantity = amountText(ingredient);
   return (
     <View style={{ paddingVertical: 10, gap: 2 }}>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12 }}>
@@ -56,6 +61,7 @@ export function IngredientRow({
             fontSize: fontSize.base,
             lineHeight: 24,
             fontFamily: fonts.ui,
+            textDecorationLine: struck ? 'line-through' : 'none',
           }}
         >
           {ingredient.name}

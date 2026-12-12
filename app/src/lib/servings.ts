@@ -5,11 +5,21 @@ import type { IngredientRow } from '@/lib/worker';
  * line is intentionally untouched — it records what was captured.
  * Rounding: scaled >= 10 → integer; < 10 → 1 decimal (user decision).
  */
-export function rescaleIngredients(ingredients: IngredientRow[], factor: number): IngredientRow[] {
+export function rescaleIngredients(
+  ingredients: IngredientRow[],
+  factor: number,
+  /** Keep full precision (4 dp): for display that rounds later
+   * (lib/kitchen-amount) and for saving a new base yield. */
+  precise = false
+): IngredientRow[] {
   return ingredients.map((ing) => {
     if (ing.quantity === null) return ing;
     const scaled = ing.quantity * factor;
-    const quantity = scaled >= 10 ? Math.round(scaled) : Math.round(scaled * 10) / 10;
+    const quantity = precise
+      ? Math.round(scaled * 10000) / 10000
+      : scaled >= 10
+        ? Math.round(scaled)
+        : Math.round(scaled * 10) / 10;
     return { ...ing, quantity };
   });
 }

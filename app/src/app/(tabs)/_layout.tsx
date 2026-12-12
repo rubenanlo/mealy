@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useI18n } from '@/lib/i18n';
 import { fonts, useTheme } from '@/lib/theme';
+import { TimerTray } from '@/components/timers';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -30,6 +31,8 @@ function CapsuleTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
       pointerEvents="box-none"
       style={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + 8 }}
     >
+      {/* Running kitchen timers float just above the capsule (Phase 1). */}
+      <TimerTray style={{ marginBottom: 10, marginHorizontal: 4 }} />
       <View
         style={{
           flexDirection: 'row',

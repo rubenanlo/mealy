@@ -140,3 +140,19 @@ def test_meta_image_urls_extracts_og_and_twitter():
         "</head><body></body></html>"
     )
     assert _meta_image_urls(html) == ["https://x.com/a.jpg", "https://x.com/b.jpg"]
+
+
+@respx.mock
+async def test_sent_page_html_is_parsed_without_fetching(monkeypatch):
+    """The page the user had open (paywall / bot wall) is parsed as-is."""
+    no_llm = NoCallAnthropicClient()
+    monkeypatch.setattr(structure, "get_anthropic_client", lambda: no_llm)
+    monkeypatch.setattr(url_mod, "pick_cover", _no_network_pick_cover)
+    route = respx.get("https://cooking.nytimes.com/r/1").mock(return_value=Response(403, text="no"))
+
+    result = await url_mod.ingest_url("https://cooking.nytimes.com/r/1", HTML_WITH_JSON_LD)
+
+    assert not route.called
+    assert result.canonical is not None
+    assert result.canonical.title == "Ratatouille"
+    assert result.verbatim.url == "https://cooking.nytimes.com/r/1"

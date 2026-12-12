@@ -89,13 +89,41 @@ def recipe_rows(
     return recipe, source, images
 
 
+PAGE_HTML_MIME = "text/html"
+# The edge function caps uploads too; this guards against anything bigger.
+PAGE_HTML_MAX_BYTES = 3_000_000
+
+
+def _page_files(job: dict) -> list[dict]:
+    return [m for m in (job.get("media") or []) if m.get("mime") == PAGE_HTML_MIME]
+
+
+def _photo_paths(job: dict) -> list[str]:
+    """Uploaded photos/PDF pages; a shared page's HTML is not a photo."""
+    return [m["path"] for m in (job.get("media") or []) if m.get("mime") != PAGE_HTML_MIME]
+
+
+async def _page_html(db: SupabaseDb, job: dict) -> str | None:
+    """HTML of the page the user had open, when their Shortcut sent it."""
+    files = _page_files(job)
+    if not files:
+        return None
+    try:
+        blob = await db.download(MEDIA_BUCKET, files[0]["path"])
+    except Exception:
+        return None  # fall back to fetching the URL ourselves
+    if len(blob) > PAGE_HTML_MAX_BYTES:
+        return None
+    return blob.decode("utf-8", errors="replace")
+
+
 async def _ingest(db: SupabaseDb, job: dict) -> IngestResult:
     kind = job["kind"]
     payload = job["input"]
     if kind == "social":
         return await ingest_social(payload)
     if kind == "url":
-        return await ingest_url(payload)
+        return await ingest_url(payload, await _page_html(db, job))
     if kind in ("images", "pdf"):
         media = job.get("media") or []
         if not media:
@@ -207,7 +235,7 @@ async def run_capture_job(job_id: str, user_id: str) -> None:
             household_id=job["household_id"],
             created_by=job["created_by"],
             source_url=job["input"] if job["kind"] in ("url", "social") else None,
-            media_paths=[m["path"] for m in (job.get("media") or [])],
+            media_paths=_photo_paths(job),
         )
         inserted = await db.insert("recipes", recipe, returning=True)
         recipe_id = inserted[0]["id"]

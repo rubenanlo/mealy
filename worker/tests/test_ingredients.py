@@ -97,11 +97,19 @@ def test_alt_measure_parenthetical_after_unit():
     assert ing.name == "shrimp"
 
 
-def test_parenthetical_without_unit_stays():
+def test_parenthetical_size_before_a_can():
+    # "can" is a unit now, so the tin size note is skipped and the name is clean.
     ing = parse_ingredient_line("1 (14-ounce) can crushed tomatoes")
     assert ing.quantity == 1
+    assert ing.unit == "can"
+    assert ing.name == "crushed tomatoes"
+
+
+def test_parenthetical_without_unit_stays():
+    ing = parse_ingredient_line("1 (14-ounce) jar passata")
+    assert ing.quantity == 1
     assert ing.unit is None
-    assert ing.name == "(14-ounce) can crushed tomatoes"
+    assert ing.name == "(14-ounce) jar passata"
 
 
 def test_unit_word_prefix_not_matched_inside_name():
@@ -130,3 +138,31 @@ def test_quitoque_cuillere_s_normalized():
     assert ing.quantity == 1
     assert ing.unit == "cuillère à soupe"
     assert ing.name == "Huile de sésame"
+
+
+@pytest.mark.parametrize(
+    "line, quantity, unit, name",
+    [
+        ("2 cloves garlic, minced", 2, "cloves", "garlic, minced"),
+        ("a pinch of salt", 1, "pinch", "salt"),
+        ("une cuillère à soupe d'huile", 1, "cuillère à soupe", "huile"),
+        ("una cucharada de aceite", 1, "cucharada", "aceite"),
+        ("1 c.s. de sucre", 1, "c. à s.", "sucre"),
+        ("1 cuil. à café de cannelle", 1, "c. à c.", "cannelle"),
+        ("Sel : 1 pincée", 1, "pincée", "Sel"),
+        ("Harina 200 g", 200, "g", "Harina"),
+        ("Salt, ½ tsp", 0.5, "tsp", "Salt"),
+        ("1 (400 g) can chopped tomatoes", 1, "can", "chopped tomatoes"),
+        ("2 tbsps butter", 2, "tbsp", "butter"),
+    ],
+)
+def test_more_amount_shapes(line, quantity, unit, name):
+    ing = parse_ingredient_line(line)
+    assert (ing.quantity, ing.unit, ing.name) == (quantity, unit, name)
+    assert ing.raw == line
+
+
+@pytest.mark.parametrize("line", ["Tomatoes 2", "A big onion", "Salt to taste"])
+def test_unclear_lines_are_left_alone(line):
+    ing = parse_ingredient_line(line)
+    assert ing.quantity is None and ing.name == line

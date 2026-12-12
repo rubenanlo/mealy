@@ -12,6 +12,7 @@
  * the olive oil, but "the sauce" stays silent when there are two sauces.
  */
 import { foldForSearch } from '@/lib/search-text';
+import { amountText } from '@/lib/kitchen-amount';
 
 export interface StepIngredientMap {
   /** For each step, the indexes of the ingredients it mentions, in list order. */
@@ -115,5 +116,5 @@ export function mapStepIngredients(
 
 /** "300 g", "2 tbsp", "4" — or "" when the line has no amount. */
 export function amountLabel(ing: { quantity: number | null; unit: string | null }): string {
-  return [ing.quantity, ing.unit].filter((v) => v != null && v !== '').join(' ');
+  return amountText(ing);
 }
