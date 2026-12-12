@@ -109,6 +109,7 @@ import {
 import { currentStep, useCookProgress } from '@/lib/cook-progress';
 import { effectiveFactor, scalePresets } from '@/lib/quick-scale';
 import { entryServings, rescaleIngredients, servingsFactor } from '@/lib/servings';
+import { amountText, tidyAmount } from '@/lib/kitchen-amount';
 import { convertIngredients, convertStepText, needsAiConversion, type UnitSystem } from '@/lib/unit-convert';
 import { supabase } from '@/lib/supabase';
 import { controlHeight, fonts, fontSize, minTapTarget, radius, screenPadding, useTheme } from '@/lib/theme';
@@ -1117,7 +1118,7 @@ export default function RecipeSheetScreen() {
     };
     // Servings change rescales parsed quantities (spec Part 3).
     if (newServings && recipe.servings && newServings !== recipe.servings) {
-      patch.ingredients = rescaleIngredients(recipe.ingredients, newServings / recipe.servings);
+      patch.ingredients = rescaleIngredients(recipe.ingredients, newServings / recipe.servings, true);
     }
     setDetailsOpen(false);
     setIngredientsDraft(null);
@@ -1132,7 +1133,7 @@ export default function RecipeSheetScreen() {
     setScalePick(null);
     await saveRecipe({
       servings: newServings,
-      ingredients: rescaleIngredients(recipe.ingredients, newServings / recipe.servings),
+      ingredients: rescaleIngredients(recipe.ingredients, newServings / recipe.servings, true),
     });
   };
 
@@ -1453,7 +1454,9 @@ export default function RecipeSheetScreen() {
   // Display pipeline: plan scaling first, then the unit-system conversion.
   // Both are skipped while editing — drafts always operate on the original.
   const scaledIngredients = scaleFactor
-    ? rescaleIngredients(localized.ingredients, scaleFactor)
+    ? // Scaled amounts move to the measure a cook would use ("½ tbsp" →
+      // "1½ tsp") and round to kitchen steps; the saved recipe is untouched.
+      rescaleIngredients(localized.ingredients, scaleFactor, true).map(tidyAmount)
     : localized.ingredients;
   const convertedIngredients =
     ingredientsDraft !== null ? localized.ingredients : convertIngredients(scaledIngredients, unitSystem);
@@ -2742,7 +2745,7 @@ export default function RecipeSheetScreen() {
           .filter((ing) => ing.quantity !== null)
           .map((ing) => ({
             name: ing.name,
-            amount: [ing.quantity, ing.unit].filter((v) => v != null).join(' '),
+            amount: amountText(ing),
             estimated: estimatedIdx.has(viewIngredients.indexOf(ing)),
           }))}
         estimating={unitsEstimating}

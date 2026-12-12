@@ -42,6 +42,14 @@ _UNIT_WORDS = [
     "cuillère à soupe",
     "cuillères à café",
     "cuillère à café",
+    "cuillerées à soupe",
+    "cuillerée à soupe",
+    "cuillerées à café",
+    "cuillerée à café",
+    "cuil. à soupe",
+    "cuil. à café",
+    "cuil à soupe",
+    "cuil à café",
     "c. à s.",
     "c. à c.",
     "c. à s",
@@ -108,7 +116,106 @@ _UNIT_WORDS = [
     "càc",
     "cas",
     "cac",
+    "c.s.",
+    "c.c.",
+    "c/s",
+    "c/c",
+    "cs",
+    "cc",
+    "tbsps",
+    "tbps",
+    "tsps",
+    # Small measures and pieces: kept as units so the name stays clean
+    # ("2 cloves garlic" → garlic) and the amount scales with the recipe.
+    "pinches",
+    "pinch",
+    "pincées",
+    "pincée",
+    "pizcas",
+    "pizca",
+    "pizzichi",
+    "pizzico",
+    "dashes",
+    "dash",
+    "cloves",
+    "clove",
+    "gousses",
+    "gousse",
+    "dientes",
+    "diente",
+    "spicchi",
+    "spicchio",
+    "cans",
+    "can",
+    "tins",
+    "tin",
+    "boîtes",
+    "boîte",
+    "latas",
+    "lata",
+    "slices",
+    "slice",
+    "tranches",
+    "tranche",
+    "rebanadas",
+    "rebanada",
+    "fette",
+    "fetta",
+    "sprigs",
+    "sprig",
+    "brins",
+    "brin",
+    "ramitas",
+    "ramita",
+    "rametti",
+    "rametto",
+    "bunches",
+    "bunch",
+    "bottes",
+    "botte",
+    "manojos",
+    "manojo",
+    "mazzi",
+    "mazzo",
+    "handfuls",
+    "handful",
+    "poignées",
+    "poignée",
+    "puñados",
+    "puñado",
+    "manciate",
+    "manciata",
+    "sachets",
+    "sachet",
+    "sobres",
+    "sobre",
+    "bustine",
+    "bustina",
+    "sticks",
+    "stick",
 ]
+
+# Spellings the app's unit tables don't list → the one they do, so groceries
+# and the recipe page's spoon maths understand them.
+_UNIT_ALIASES = {
+    "cuillerées à soupe": "cuillères à soupe",
+    "cuillerée à soupe": "cuillère à soupe",
+    "cuillerées à café": "cuillères à café",
+    "cuillerée à café": "cuillère à café",
+    "cuil. à soupe": "c. à s.",
+    "cuil. à café": "c. à c.",
+    "cuil à soupe": "c. à s.",
+    "cuil à café": "c. à c.",
+    "c.s.": "c. à s.",
+    "c.c.": "c. à c.",
+    "c/s": "c. à s.",
+    "c/c": "c. à c.",
+    "cs": "c. à s.",
+    "cc": "c. à c.",
+    "tbsps": "tbsp",
+    "tbps": "tbsp",
+    "tsps": "tsp",
+}
 
 _NUMBER = rf"""
     (?:
@@ -152,6 +259,51 @@ def _parse_number(token: str) -> float:
     return float(token.replace(",", "."))
 
 
+# "a pinch of salt", "une cuillère à soupe d'huile", "una cucharada de
+# aceite": an article in place of the number means one — only before a unit.
+_ONE_RE = re.compile(r"^\s*(?:an?|une?|una|un['’]|uno)\s+", re.IGNORECASE)
+
+# Amount written after the name: "Sel : 1 pincée", "Harina 200 g",
+# "Salt, ½ tsp". Needs a unit, so "Tomatoes 2" style lines aren't guessed.
+_TRAILING_RE = re.compile(
+    rf"^(?P<name>[^\d{_FRACTION_CHARS}]+?)\s*[,:–—-]?\s+(?P<amount>{_NUMBER}\s*\S.*)$",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def _unit_at(text: str) -> re.Match[str] | None:
+    return _UNIT_RE.match(text)
+
+
+def _clean_unit(token: str) -> str:
+    # "cuillère(s) à soupe" → the spelling the app's unit table knows.
+    unit = token.lower().replace("(s)", "")
+    return _UNIT_ALIASES.get(unit, unit)
+
+
+def _trailing_amount(raw: str, text: str) -> Ingredient | None:
+    m = _TRAILING_RE.match(text)
+    if not m:
+        return None
+    amount = m.group("amount").strip()
+    qty_match = _QTY_RE.match(amount)
+    if not qty_match:
+        return None
+    unit_match = _unit_at(amount[qty_match.end() :])
+    if not unit_match or amount[qty_match.end() + unit_match.end() :].strip(" .()"):
+        return None  # only a bare "name, amount unit" line
+    try:
+        quantity = _parse_number(qty_match.group("qty"))
+    except ValueError:
+        return None
+    name = m.group("name").strip(" \t.,;:-–—")
+    if not name:
+        return None
+    return Ingredient(
+        raw=raw, quantity=round(quantity, 4), unit=_clean_unit(unit_match.group("unit")), name=name
+    )
+
+
 def parse_ingredient_line(line: str) -> Ingredient:
     """Split ``"1 pound medium shrimp"`` into quantity/unit/name.
 
@@ -161,7 +313,10 @@ def parse_ingredient_line(line: str) -> Ingredient:
     text = raw.strip()
     qty_match = _QTY_RE.match(text)
     if not qty_match:
-        return Ingredient(raw=raw, name=text or raw)
+        one = _ONE_RE.match(text)
+        if one and _unit_at(text[one.end() :]):
+            return parse_ingredient_line("1 " + text[one.end() :]).model_copy(update={"raw": raw})
+        return _trailing_amount(raw, text) or Ingredient(raw=raw, name=text or raw)
     try:
         quantity = _parse_number(qty_match.group("qty"))
     except ValueError:
@@ -170,9 +325,13 @@ def parse_ingredient_line(line: str) -> Ingredient:
 
     unit: str | None = None
     unit_match = _UNIT_RE.match(rest)
+    # Size note before the unit: "1 (400 g) can tomatoes" → 1 can.
+    sized = re.match(r"^\([^)]*\)\s*", rest)
+    if not unit_match and sized and _UNIT_RE.match(rest[sized.end() :]):
+        rest = rest[sized.end() :]
+        unit_match = _UNIT_RE.match(rest)
     if unit_match:
-        # "cuillère(s) à soupe" → the spelling the app's unit table knows.
-        unit = unit_match.group("unit").lower().replace("(s)", "")
+        unit = _clean_unit(unit_match.group("unit"))
         rest = rest[unit_match.end() :].lstrip(". \t")
         # Alt-measure parenthetical after a unit: "1 pound (450 g) shrimp".
         rest = re.sub(r"^\([^)]*\)\s*", "", rest)
