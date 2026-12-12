@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { BookmarkChip, CategoryDot, Hairline, Muted } from '@/components/ui';
@@ -270,7 +270,16 @@ export function CarouselCard({
 }
 
 /** Hairline list row (Search tab, v2 style — thumbnails omit the chip). */
-export function RecipeRow({ recipe, onPress }: { recipe: RecipeListItem; onPress: () => void }) {
+export function RecipeRow({
+  recipe,
+  onPress,
+  extra,
+}: {
+  recipe: RecipeListItem;
+  onPress: () => void;
+  /** Optional line under the meta line (library: stars + cook count). */
+  extra?: ReactNode;
+}) {
   const { colors } = useTheme();
   const { d } = useI18n();
   return (
@@ -304,6 +313,7 @@ export function RecipeRow({ recipe, onPress }: { recipe: RecipeListItem; onPress
           {recipe.title}
         </Text>
         <MetaLine recipe={recipe} showBadge />
+        {extra}
       </View>
     </Pressable>
   );

@@ -142,8 +142,17 @@ def _recipe_from_scraper(html: str, url: str) -> tuple[CanonicalRecipe | None, l
     return recipe, ([str(image)] if image else [])
 
 
-async def ingest_url(url: str) -> IngestResult:
-    """Capture a recipe page → {verbatim, canonical}."""
+async def ingest_url(url: str, page_html: str | None = None) -> IngestResult:
+    """Capture a recipe page → {verbatim, canonical}.
+
+    ``page_html`` is the page as the user's own browser saw it (the iOS
+    Shortcut / bookmarklet sends it along with the URL). When present it is
+    parsed instead of fetching, so paywalled pages the user is signed in to,
+    and sites that block servers, still import. It is untrusted input: it
+    only ever goes through the same parsers as a fetched page.
+    """
+    if page_html and page_html.strip():
+        return await _ingest_html(url, page_html)
     try:
         async with guarded_async_client(
             follow_redirects=True,
@@ -166,7 +175,11 @@ async def ingest_url(url: str) -> IngestResult:
             canonical=None,
             needs_review=True,
         )
+    return await _ingest_html(url, html)
 
+
+async def _ingest_html(url: str, html: str) -> IngestResult:
+    """Parse a recipe page's HTML (fetched here or sent by the user)."""
     # 1) schema.org Recipe JSON-LD → direct mapping, no LLM
     json_ld = _find_recipe_json_ld(html, url)
     if json_ld is not None:

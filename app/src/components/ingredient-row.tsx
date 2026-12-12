@@ -24,10 +24,13 @@ export function IngredientRow({
   ingredient,
   marker = null,
   estimated = false,
+  struck = false,
 }: {
   ingredient: IngredientData;
   marker?: IngredientMarker;
   estimated?: boolean;
+  /** Crossed off while cooking (Phase 1). */
+  struck?: boolean;
 }) {
   const { colors, dark } = useTheme();
   const { d } = useI18n();
@@ -56,6 +59,7 @@ export function IngredientRow({
             fontSize: fontSize.base,
             lineHeight: 24,
             fontFamily: fonts.ui,
+            textDecorationLine: struck ? 'line-through' : 'none',
           }}
         >
           {ingredient.name}

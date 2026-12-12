@@ -1,6 +1,6 @@
 // iPhone share sheet → Mealy, with no native share extension (which would
 // need a paid Apple Developer account). An iOS Shortcut that appears in the
-// share sheet POSTs {key, url} here; we queue an ordinary capture_jobs row
+// share sheet POSTs {key, url, html?} here; we queue an ordinary capture_jobs row
 // for the key's owner and ping the worker, exactly like the app's
 // createCaptureJob (app/src/lib/capture-jobs.ts). If the ping fails the job
 // stays pending and the app re-pings it next time the library opens.
@@ -77,15 +77,42 @@ async function pingWorker(url: string, anonKey: string, admin: ReturnType<typeof
   }
 }
 
+const PAGE_HTML_MAX_BYTES = 3_000_000;
+
+/** Save the shared page's HTML next to other capture uploads. */
+async function storePageHtml(
+  admin: ReturnType<typeof createClient>,
+  householdId: string,
+  html: string
+): Promise<{ path: string; mime: string }[] | null> {
+  if (!html.trim()) return null;
+  const bytes = new TextEncoder().encode(html);
+  if (bytes.byteLength > PAGE_HTML_MAX_BYTES) return null;
+  const path = `${householdId}/jobs/share-${crypto.randomUUID()}/page.html`;
+  const { error } = await admin.storage
+    .from('recipe-media')
+    .upload(path, bytes, { contentType: 'text/html; charset=utf-8', upsert: false });
+  if (error) {
+    console.error('share-capture: page upload failed', error);
+    return null; // the worker fetches the URL itself, as before
+  }
+  return [{ path, mime: 'text/html' }];
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return text(405, 'Use POST');
 
   let key = '';
   let input = '';
+  let pageHtml = '';
   try {
     const body = await req.json();
     key = String(body.key ?? '').trim();
     input = String(body.url ?? body.input ?? '');
+    // Optional: the page as the user's own browser saw it (Safari "Get
+    // contents of web page" / JavaScript, or the desktop bookmarklet).
+    // Paywalled and bot-blocking pages import from this instead of a fetch.
+    pageHtml = typeof body.html === 'string' ? body.html : '';
   } catch {
     return text(400, 'Mealy: could not read what was shared.');
   }
@@ -111,6 +138,10 @@ Deno.serve(async (req) => {
     .maybeSingle();
   if (!membership) return text(403, 'Mealy: your account has no family yet.');
 
+  // The page HTML is untrusted text: it is only stored as a file and parsed
+  // by the worker like any fetched page. Too big or not a link share → ignored.
+  const media = job.kind === 'url' ? await storePageHtml(admin, membership.household_id, pageHtml) : null;
+
   const { data: row, error } = await admin
     .from('capture_jobs')
     .insert({
@@ -118,6 +149,7 @@ Deno.serve(async (req) => {
       created_by: owner.user_id,
       kind: job.kind,
       input: job.input,
+      ...(media ? { media } : {}),
     })
     .select('id')
     .single();
@@ -131,5 +163,5 @@ Deno.serve(async (req) => {
   if (runtime?.waitUntil) runtime.waitUntil(ping);
   else await ping;
 
-  return text(200, 'Added to Mealy. Importing now.');
+  return text(200, media ? 'Added to Mealy. Importing from the page you had open.' : 'Added to Mealy. Importing now.');
 });

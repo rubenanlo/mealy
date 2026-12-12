@@ -32,6 +32,7 @@ export const householdKeys = {
   recipes: (householdId: string) => ['household', householdId, 'recipes'] as const,
   persons: (householdId: string) => ['household', householdId, 'persons'] as const,
   planHistory: (householdId: string) => ['household', householdId, 'plan-history'] as const,
+  ratings: (householdId: string) => ['household', householdId, 'ratings'] as const,
 };
 
 type Translation = {
@@ -92,6 +93,8 @@ async function fetchPersons(householdId: string): Promise<HouseholdPerson[]> {
 export interface PlanHistoryRow {
   recipe_id: string;
   week_start: string;
+  /** 0 = Monday … 6 = Sunday, within week_start's week. */
+  day?: number;
 }
 
 async function fetchPlanHistory(householdId: string): Promise<PlanHistoryRow[]> {
@@ -99,7 +102,7 @@ async function fetchPlanHistory(householdId: string): Promise<PlanHistoryRow[]> 
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from('plan_entries')
-      .select('id, recipe_id, meal_plans!inner(household_id, week_start)')
+      .select('id, recipe_id, day, meal_plans!inner(household_id, week_start)')
       .eq('meal_plans.household_id', householdId)
       .not('recipe_id', 'is', null)
       .order('id')
@@ -108,9 +111,10 @@ async function fetchPlanHistory(householdId: string): Promise<PlanHistoryRow[]> 
     // supabase-js types the to-one join as an array; runtime is an object.
     for (const row of (data ?? []) as unknown as {
       recipe_id: string;
+      day: number;
       meal_plans: { week_start: string };
     }[]) {
-      rows.push({ recipe_id: row.recipe_id, week_start: row.meal_plans.week_start });
+      rows.push({ recipe_id: row.recipe_id, week_start: row.meal_plans.week_start, day: row.day });
     }
     if (!data || data.length < PAGE) return rows;
   }
@@ -128,6 +132,41 @@ export function useHouseholdPersons(householdId: string) {
     queryKey: householdKeys.persons(householdId),
     queryFn: () => fetchPersons(householdId),
   });
+}
+
+/**
+ * Household star ratings (migration 0043). Fetched apart from the library
+ * rows and failure-tolerant, so the library keeps working on a database
+ * where the column doesn't exist yet.
+ */
+async function fetchRatings(householdId: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await supabase
+      .from('recipes')
+      .select('id, rating')
+      .eq('household_id', householdId)
+      .not('rating', 'is', null)
+      .order('id')
+      .range(from, from + PAGE - 1);
+    if (error) return out;
+    for (const row of (data ?? []) as { id: string; rating: number | null }[]) {
+      if (row.rating) out.set(row.id, row.rating);
+    }
+    if (!data || data.length < PAGE) return out;
+  }
+}
+
+export function useRecipeRatings(householdId: string) {
+  return useQuery({
+    queryKey: householdKeys.ratings(householdId),
+    queryFn: () => fetchRatings(householdId),
+  });
+}
+
+/** Mark ratings dirty after a recipe is rated. */
+export function markRatingsChanged(): void {
+  void queryClient.invalidateQueries({ queryKey: ['household'], predicate: isKey('ratings') });
 }
 
 export function usePlanHistory(householdId: string) {

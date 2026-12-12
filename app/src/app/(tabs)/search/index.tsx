@@ -1,17 +1,25 @@
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { FlatList, ScrollView, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { LibraryStatsLine, SortSheet, sortName } from '@/components/cooking-tools';
 import { RecipeRow, type RecipeListItem } from '@/components/recipe-cards';
 import { EmptyState, Field, FilterChip, Hairline, LinkButton, Loading, Muted, Title } from '@/components/ui';
 import { useHousehold } from '@/lib/auth';
-import { useHouseholdRecipes, useRefetchOnFocus } from '@/lib/household-data';
+import { cookStats, sortRecipes, todayKey, type LibrarySort } from '@/lib/cook-history';
+import {
+  useHouseholdRecipes,
+  usePlanHistory,
+  useRecipeRatings,
+  useRefetchOnFocus,
+} from '@/lib/household-data';
 import { coreProteins, resolveProteinCategory, type ProteinCategory } from '@/lib/category';
-import { useI18n, type Dict } from '@/lib/i18n';
+import { fmt, useI18n, type Dict } from '@/lib/i18n';
 import { buildSearchIndex, scoreRecipes } from '@/lib/search-text';
 import { localizedTitle } from '@/lib/translations';
-import { minTapTarget, radius, screenPadding, tabBarClearance, useTheme } from '@/lib/theme';
+import { fonts, minTapTarget, radius, screenPadding, tabBarClearance, useTheme } from '@/lib/theme';
 import { useCanonicalIndex } from '@/lib/use-canonical';
 
 type MealTypeFilter = 'main' | 'breakfast' | 'dessert' | 'side';
@@ -67,6 +75,14 @@ export default function SearchScreen() {
     );
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const [sort, setSort] = useState<LibrarySort>('recent');
+  const [sortOpen, setSortOpen] = useState(false);
+  // Stars + "Cooked 6×" (Phase 1). Both queries are optional extras: the
+  // list works without them (ratings are empty until migration 0043).
+  const ratingsQuery = useRecipeRatings(householdId);
+  const historyQuery = usePlanHistory(householdId);
+  const ratings = useMemo(() => ratingsQuery.data ?? new Map<string, number>(), [ratingsQuery.data]);
+  const stats = useMemo(() => cookStats(historyQuery.data ?? [], todayKey()), [historyQuery.data]);
   const index = useCanonicalIndex();
 
   // Every language variant of titles + ingredient names, so a query in any
@@ -95,14 +111,14 @@ export default function SearchScreen() {
       // 'fish & meat' recipes satisfy the Fish and Meat chips too.
       return category === filter || coreProteins(category).includes(filter);
     });
-    if (!scores) return matches;
+    if (!scores) return sortRecipes(matches, sort, ratings, stats);
     // Best matches first; ties keep the newest-first order.
     const scoreOf = new Map(recipes.map((r, i) => [r.id, scores[i]]));
     return matches
       .map((r, order) => ({ r, order, score: scoreOf.get(r.id) ?? 0 }))
       .sort((a, b) => b.score - a.score || a.order - b.order)
       .map(({ r }) => r);
-  }, [recipes, scores, filter, index]);
+  }, [recipes, scores, filter, index, sort, ratings, stats]);
 
   const hasActiveFilters = query.trim().length > 0 || filter !== 'all';
   const clearFilters = () => {
@@ -113,7 +129,27 @@ export default function SearchScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }} edges={['top']}>
       <View style={{ paddingHorizontal: screenPadding, paddingVertical: 8, gap: 12 }}>
-        <Title>{d.search.title}</Title>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <Title>{d.search.title}</Title>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={d.cooking.sortTitle}
+            onPress={() => setSortOpen(true)}
+            hitSlop={8}
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 4,
+              minHeight: minTapTarget,
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <Ionicons name="swap-vertical" size={16} color={colors.textMuted} />
+            <Text style={{ color: colors.textMuted, fontSize: 13, fontFamily: fonts.uiMedium }}>
+              {fmt(d.cooking.sortLabel, { name: sortName(d, sort) })}
+            </Text>
+          </Pressable>
+        </View>
         <Field
           icon="search-outline"
           value={query}
@@ -144,7 +180,17 @@ export default function SearchScreen() {
         data={filtered}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
-          <RecipeRow recipe={item} onPress={() => router.push(`/recipe/${item.id}`)} />
+          <RecipeRow
+            recipe={item}
+            onPress={() => router.push(`/recipe/${item.id}`)}
+            extra={
+              <LibraryStatsLine
+                rating={ratings.get(item.id) ?? null}
+                count={stats.get(item.id)?.count ?? 0}
+                last={stats.get(item.id)?.last ?? null}
+              />
+            }
+          />
         )}
         ItemSeparatorComponent={Hairline}
         ListEmptyComponent={
@@ -174,6 +220,7 @@ export default function SearchScreen() {
           paddingBottom: insets.bottom + tabBarClearance,
         }}
       />
+      <SortSheet visible={sortOpen} value={sort} onPick={setSort} onClose={() => setSortOpen(false)} />
     </SafeAreaView>
   );
 }

@@ -29,6 +29,17 @@ import { LanguageChip, LanguageSheet } from '@/components/language-sheet';
 import { AiActionsSheet, AiButton, VersionToggle, type VersionKey } from '@/components/ai-sheet';
 import { FodmapFlowSheet } from '@/components/fodmap-flow';
 import { CookMode } from '@/components/cook-mode';
+import {
+  NotesCard,
+  RatingRow,
+  RatingSheet,
+  ResumeCard,
+  ScaleBanner,
+  ScaleSheet,
+  ScaleSwitch,
+  Tick,
+  useRecipeCookHistory,
+} from '@/components/cooking-tools';
 import { CoverRepositionModal } from '@/components/cover-editor';
 import { EditRowControls, SectionTitle } from '@/components/editable-list';
 import { FixMatchSheet } from '@/components/fix-match';
@@ -37,6 +48,7 @@ import { IngredientRow } from '@/components/ingredient-row';
 import { RecipeSheet } from '@/components/recipe-sheet';
 import { SaveSheet } from '@/components/save-sheet';
 import { AllIngredientsGrid, CHIP_STRIP_HEIGHT, IngredientStrip, StepUses } from '@/components/step-ingredients';
+import { StepText, TimerTray } from '@/components/timers';
 import { WeekSheet } from '@/components/week/sheet';
 import {
   Body,
@@ -53,7 +65,7 @@ import {
 import { useAuth, useHousehold } from '@/lib/auth';
 import type { CanonicalIngredient, FodmapTier } from '@/lib/canonical';
 import { confirmDestructive, notify } from '@/lib/confirm';
-import { markRecipesChanged } from '@/lib/household-data';
+import { markRatingsChanged, markRecipesChanged } from '@/lib/household-data';
 import { invalidateLists } from '@/lib/list-refresh';
 import { backOr } from '@/lib/nav';
 import { recordRecentlyViewed } from '@/lib/recently-viewed';
@@ -94,6 +106,8 @@ import {
   saveCustomVariant,
   type VariantFamily,
 } from '@/lib/recipe-variants';
+import { currentStep, useCookProgress } from '@/lib/cook-progress';
+import { effectiveFactor, scalePresets } from '@/lib/quick-scale';
 import { entryServings, rescaleIngredients, servingsFactor } from '@/lib/servings';
 import { convertIngredients, convertStepText, needsAiConversion, type UnitSystem } from '@/lib/unit-convert';
 import { supabase } from '@/lib/supabase';
@@ -149,6 +163,11 @@ interface RecipeDetail {
   variant_kind: 'low_fodmap' | 'custom' | null;
   /** My version only: what the household asked Mealy AI to change (0036). */
   variant_note?: string | null;
+  /** Household star rating 1–5 (0043; absent before the migration). */
+  rating?: number | null;
+  /** Shared household note, "Our notes" (0043). */
+  household_note?: string | null;
+  household_note_at?: string | null;
 }
 
 interface SourceRow {
@@ -444,7 +463,7 @@ export default function RecipeSheetScreen() {
     /** Language picked in the language sheet; carried across version switches. */
     lang?: string;
   }>();
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
   const { d, locale } = useI18n();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -644,6 +663,19 @@ export default function RecipeSheetScreen() {
   const [cookOpen, setCookOpen] = useState(false);
   const [chipIdx, setChipIdx] = useState<number | null>(null);
   const [sheetHeight, setSheetHeight] = useState(0);
+  /** Quick scale: the factor picked on the switch (display only); null = as saved / plan. */
+  const [scalePick, setScalePick] = useState<number | null>(null);
+  const [scaleSheetOpen, setScaleSheetOpen] = useState(false);
+  const [householdEaters, setHouseholdEaters] = useState<number | null>(null);
+  const [ratingOpen, setRatingOpen] = useState(false);
+  const cookHistory = useRecipeCookHistory(isNew ? null : (id ?? null));
+  /** Ticked ingredients + done steps, shared with cook mode, kept for the day. */
+  const progress = useCookProgress(
+    isNew ? null : (id ?? null),
+    recipe?.ingredients.length ?? 0,
+    recipe?.steps.length ?? 0
+  );
+  const [cookStart, setCookStart] = useState(0);
   const panelProgress = useRef(new Animated.Value(0)).current;
 
   const load = useCallback(async () => {
@@ -702,6 +734,9 @@ export default function RecipeSheetScreen() {
           .eq('recipe_id', id),
         supabase.from('persons').select('is_employee').eq('household_id', householdId),
       ]);
+      setHouseholdEaters(
+        (((personRows as { is_employee: boolean }[]) ?? [])).filter((p) => !p.is_employee).length || null
+      );
       const entries = (entryRows as { person_ids: string[]; guest_count: number }[]) ?? [];
       setInThisWeek(entries.length > 0);
       if (entries.length > 0) {
@@ -1089,6 +1124,35 @@ export default function RecipeSheetScreen() {
     await saveRecipe(patch);
   };
 
+  /** Quick scale's "Save N as this recipe's servings": the old edit path, now explicit. */
+  const saveScaleAsDefault = async () => {
+    if (!recipe?.servings || !pickedScale) return;
+    const newServings = Math.round(recipe.servings * pickedScale);
+    if (newServings < 1) return;
+    setScalePick(null);
+    await saveRecipe({
+      servings: newServings,
+      ingredients: rescaleIngredients(recipe.ingredients, newServings / recipe.servings),
+    });
+  };
+
+  /** Rating + "Our notes" (0043). False when the save failed (e.g. migration not applied). */
+  const saveRating = async (rating: number | null, note: string): Promise<boolean> => {
+    if (!recipe) return false;
+    const { error } = await supabase
+      .from('recipes')
+      .update({
+        rating,
+        household_note: note || null,
+        household_note_at: note !== (recipe.household_note ?? '') ? new Date().toISOString() : (recipe.household_note_at ?? null),
+      })
+      .eq('id', recipe.id);
+    if (error) return false;
+    markRatingsChanged();
+    void load();
+    return true;
+  };
+
   const markReviewed = async () => {
     if (!recipe) return;
     await supabase.from('recipes').update({ needs_review: false }).eq('id', recipe.id);
@@ -1355,6 +1419,9 @@ export default function RecipeSheetScreen() {
       : (livePlanServings ?? (planServingsParam ? parseInt(planServingsParam, 10) : null));
   const planFactor =
     planServings != null ? servingsFactor(planServings, recipe.servings) : null;
+  // Quick scale: a factor picked on the switch wins over the plan (display only).
+  const scaleFactor = recipe.servings ? effectiveFactor(scalePick, planFactor) : planFactor;
+  const pickedScale = scalePick !== null && scalePick !== 1 && recipe.servings ? scalePick : null;
   // Active-locale translation, used for DISPLAY only. Edits always operate on
   // the original content; the fidelity guard (same counts) lets flags/matches
   // keyed on original raws pair with translated lines by index. A stale or
@@ -1385,8 +1452,8 @@ export default function RecipeSheetScreen() {
   const displaySteps = localized.steps.map((s) => convertStepText(s, unitSystem));
   // Display pipeline: plan scaling first, then the unit-system conversion.
   // Both are skipped while editing — drafts always operate on the original.
-  const scaledIngredients = planFactor
-    ? rescaleIngredients(localized.ingredients, planFactor)
+  const scaledIngredients = scaleFactor
+    ? rescaleIngredients(localized.ingredients, scaleFactor)
     : localized.ingredients;
   const convertedIngredients =
     ingredientsDraft !== null ? localized.ingredients : convertIngredients(scaledIngredients, unitSystem);
@@ -1402,7 +1469,7 @@ export default function RecipeSheetScreen() {
           const est = orig ? unitEstimates.get(`${unitSystem}:${orig.raw || orig.name}`) : undefined;
           if (!est || est.quantity === null || !est.unit) return ing;
           estimatedIdx.add(i);
-          const q = est.quantity * (planFactor ?? 1);
+          const q = est.quantity * (scaleFactor ?? 1);
           return { ...ing, quantity: parseFloat(q.toFixed(q >= 10 ? 0 : 2)), unit: est.unit };
         });
   // My version: dots on the lines and steps that differ from the original.
@@ -1411,7 +1478,9 @@ export default function RecipeSheetScreen() {
       ? diffVersion(originalContent, { ingredients: recipe.ingredients, steps: recipe.steps })
       : null;
   const metaParts = [
-    planFactor && planServings != null
+    pickedScale && recipe.servings
+      ? fmt(d.cooking.scaleFor, { n: Math.round(recipe.servings * pickedScale * 10) / 10 })
+      : scalePick === null && planFactor && planServings != null
       ? fmt(d.recipe.servingsThisWeek, { n: planServings })
       : recipe.servings
         ? fmt(d.recipe.servingsCount, { n: recipe.servings })
@@ -1724,6 +1793,31 @@ export default function RecipeSheetScreen() {
               ) : null}
             </View>
 
+            {!isNew ? (
+              <RatingRow rating={recipe.rating ?? null} history={cookHistory} onPress={() => setRatingOpen(true)} />
+            ) : null}
+            {recipe.household_note ? (
+              <NotesCard
+                note={recipe.household_note}
+                byName={null}
+                at={recipe.household_note_at ?? null}
+                onEdit={() => setRatingOpen(true)}
+              />
+            ) : null}
+            {progress.started && canCook && !cookOpen ? (
+              <ResumeCard
+                step={currentStep(progress.done, displaySteps.length)}
+                totalSteps={displaySteps.length}
+                ready={progress.ticked.size}
+                ingredientCount={recipe.ingredients.length}
+                onContinue={() => {
+                  setCookStart(currentStep(progress.done, displaySteps.length));
+                  setCookOpen(true);
+                }}
+                onStartOver={progress.reset}
+              />
+            ) : null}
+
             {recipe.needs_review ? (
               <Button label={d.recipe.markReviewed} kind="secondary" onPress={() => void markReviewed()} />
             ) : null}
@@ -1799,6 +1893,41 @@ export default function RecipeSheetScreen() {
                   </Pressable>
                 }
               />
+
+              {/* Phase 1: quick scale (display only) + cross-off progress. */}
+              {ingredientsDraft === null && recipe.ingredients.length > 0 ? (
+                <View style={{ gap: 8 }}>
+                  {recipe.servings ? (
+                    <ScaleSwitch
+                      factor={scalePick}
+                      onPick={(f) => setScalePick(f === 1 ? null : f)}
+                      onOther={() => setScaleSheetOpen(true)}
+                    />
+                  ) : null}
+                  {pickedScale && recipe.servings ? (
+                    <ScaleBanner
+                      factor={pickedScale}
+                      baseServings={recipe.servings}
+                      onReset={() => setScalePick(null)}
+                      onSaveDefault={() => void saveScaleAsDefault()}
+                    />
+                  ) : null}
+                  {progress.ticked.size > 0 ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Muted>
+                        {fmt(d.cooking.readyCount, { n: progress.ticked.size, total: recipe.ingredients.length })}
+                      </Muted>
+                      <Muted>·</Muted>
+                      <LinkButton
+                        label={d.cooking.resetProgress}
+                        onPress={progress.reset}
+                        style={{ minHeight: 36 }}
+                        textStyle={{ fontSize: fontSize.meta }}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
 
               {/* FODMAP summary per FODMAP-mode person (spec §4) */}
               {fodmap && fodmapPersons.length > 0 && fodmap.hasWarnings ? (
@@ -1930,18 +2059,37 @@ export default function RecipeSheetScreen() {
                     const flag = flagByRaw.get(rawKey);
                     const canonical = matches.get(rawKey) ?? null;
                     const isExpanded = expandedRaw === rawKey;
+                    const ticked = progress.ticked.has(i);
                     return (
                       <View key={`${rawKey}-${i}`}>
                         {i > 0 ? <Hairline /> : null}
+                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                        <Pressable
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: ticked }}
+                          accessibilityLabel={fmt(d.recipe.tickA11y, { name: ing.name })}
+                          onPress={() => progress.toggleIngredient(i)}
+                          hitSlop={4}
+                          style={({ pressed }) => ({
+                            width: 40,
+                            minHeight: 44,
+                            justifyContent: 'center',
+                            opacity: pressed ? 0.6 : 1,
+                          })}
+                        >
+                          <Tick on={ticked} />
+                        </Pressable>
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={fmt(d.recipe.ingredientDetailsA11y, { name: ing.name })}
                           accessibilityState={{ expanded: isExpanded }}
                           onPress={() => setExpandedRaw(isExpanded ? null : rawKey)}
                           style={({ pressed }) => ({
+                            flex: 1,
                             flexDirection: 'row',
                             alignItems: 'center',
                             gap: 10,
+                            opacity: ticked ? 0.45 : 1,
                             backgroundColor: pressed ? colors.cardPressed : 'transparent',
                           })}
                         >
@@ -1950,10 +2098,12 @@ export default function RecipeSheetScreen() {
                               ingredient={ing}
                               marker={versionDiff?.ingredients[i] ?? null}
                               estimated={estimatedIdx.has(i)}
+                              struck={ticked}
                             />
                           </View>
                           {fodmapPersons.length > 0 && flag ? <TierDot tier={flag.tier} /> : null}
                         </Pressable>
+                        </View>
                         {isExpanded ? (
                           <View style={{ paddingBottom: 10, gap: 4 }}>
                             <Muted>
@@ -2030,28 +2180,56 @@ export default function RecipeSheetScreen() {
               </View>
             ) : (
               <View style={{ gap: 20 }}>
-                {displaySteps.map((step, i) => (
-                  <Pressable
-                    key={i}
-                    accessibilityRole="text"
-                    onPress={() => {
-                      if (panelOpen) togglePanel(false);
-                    }}
-                    style={{ gap: 6 }}
-                  >
-                    <Eyebrow>
-                      {versionDiff?.steps[i]
-                        ? fmt(d.assist.stepChanged, { n: i + 1 })
-                        : fmt(d.recipe.stepN, { n: i + 1 })}
-                    </Eyebrow>
-                    <Body>{step}</Body>
-                    <StepUses
-                      indexes={stepMap.byStep[i] ?? []}
-                      ingredients={viewIngredients}
-                      onPress={setChipIdx}
-                    />
-                  </Pressable>
-                ))}
+                {displaySteps.map((step, i) => {
+                  const stepDone = progress.done.has(i);
+                  // "You are here": the first step not done, once cooking started.
+                  const here = progress.done.size > 0 && i === currentStep(progress.done, displaySteps.length) && !stepDone;
+                  return (
+                    <Pressable
+                      key={i}
+                      accessibilityRole="text"
+                      onPress={() => {
+                        if (panelOpen) togglePanel(false);
+                      }}
+                      style={{
+                        gap: 6,
+                        ...(here
+                          ? { backgroundColor: dark ? '#3A1F1A' : '#FBEDEA', borderRadius: 14, padding: 12, marginHorizontal: -12 }
+                          : {}),
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                        <Pressable
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: stepDone }}
+                          accessibilityLabel={fmt(stepDone ? d.cooking.stepUndoA11y : d.cooking.stepDoneA11y, { n: i + 1 })}
+                          onPress={() => progress.toggleStep(i)}
+                          hitSlop={10}
+                          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+                        >
+                          <Tick on={stepDone} size={22} />
+                        </Pressable>
+                        <Eyebrow style={here ? { color: colors.accent } : undefined}>
+                          {here
+                            ? `${fmt(d.recipe.stepN, { n: i + 1 })} · ${d.cooking.youAreHere}`
+                            : versionDiff?.steps[i]
+                              ? fmt(d.assist.stepChanged, { n: i + 1 })
+                              : fmt(d.recipe.stepN, { n: i + 1 })}
+                        </Eyebrow>
+                      </View>
+                      <StepText
+                        text={step}
+                        ctx={{ recipeTitle: displayTitle, recipeId: recipe.id, step: i + 1 }}
+                        style={stepDone ? { color: colors.textMuted, textDecorationLine: 'line-through' } : undefined}
+                      />
+                      <StepUses
+                        indexes={stepMap.byStep[i] ?? []}
+                        ingredients={viewIngredients}
+                        onPress={setChipIdx}
+                      />
+                    </Pressable>
+                  );
+                })}
                 {displaySteps.length === 0 ? <Muted>{d.recipe.noSteps}</Muted> : null}
               </View>
             )}
@@ -2144,6 +2322,7 @@ export default function RecipeSheetScreen() {
             }),
           }}
         >
+          {!assignTarget && !isNew ? <TimerTray style={{ marginBottom: 10 }} /> : null}
           {assignTarget ? (
             <Button
               label={fmt(d.recipe.addToSlot, {
@@ -2161,6 +2340,7 @@ export default function RecipeSheetScreen() {
                 accessibilityRole="button"
                 onPress={() => {
                   if (panelOpen) togglePanel(false);
+                  setCookStart(progress.started ? currentStep(progress.done, displaySteps.length) : 0);
                   setCookOpen(true);
                 }}
                 style={({ pressed }) => ({
@@ -2204,6 +2384,37 @@ export default function RecipeSheetScreen() {
         ingredients={viewIngredients}
         map={stepMap}
         servingsLabel={(metaParts[0] as string | undefined) ?? null}
+        recipeId={recipe.id}
+        startIndex={cookStart}
+        ticked={progress.ticked}
+        onToggleIngredient={progress.toggleIngredient}
+        onReachStep={progress.reachStep}
+        onFinish={() => progress.reachStep(displaySteps.length)}
+      />
+
+      {recipe.servings ? (
+        <ScaleSheet
+          visible={scaleSheetOpen}
+          title={displayTitle}
+          baseServings={recipe.servings}
+          initial={pickedScale ? Math.max(1, Math.round(recipe.servings * pickedScale)) : recipe.servings}
+          presets={scalePresets([2, householdEaters ?? 0, (householdEaters ?? 0) + 2, recipe.servings])}
+          onClose={() => setScaleSheetOpen(false)}
+          onApply={(n) => {
+            setScaleSheetOpen(false);
+            setScalePick(n === recipe.servings ? null : n / (recipe.servings ?? n));
+          }}
+        />
+      ) : null}
+
+      <RatingSheet
+        visible={ratingOpen}
+        title={displayTitle}
+        rating={recipe.rating ?? null}
+        note={recipe.household_note ?? ''}
+        history={cookHistory}
+        onClose={() => setRatingOpen(false)}
+        onSave={saveRating}
       />
 
       {(() => {

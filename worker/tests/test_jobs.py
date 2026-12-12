@@ -233,3 +233,43 @@ async def test_media_job_without_files_fails(fake_db, monkeypatch):
     fake_db.job.update({"kind": "pdf", "input": "menu.pdf", "media": []})
     await jobs.run_capture_job("job-1", "u-1")
     assert fake_db.updates[-1][2]["status"] == "failed"
+
+
+async def test_url_job_uses_the_page_the_user_sent(fake_db, monkeypatch):
+    """Shortcut sent the page HTML: parse it instead of fetching, and keep
+    the HTML file out of the recipe's photos."""
+    fake_db.job.update(
+        {
+            "kind": "url",
+            "input": "https://paywalled.example.com/r/1",
+            "media": [{"path": "hh-1/jobs/share-1/page.html", "mime": "text/html"}],
+        }
+    )
+    seen = {}
+
+    async def fake_ingest_url(url, page_html=None):
+        seen["url"], seen["html"] = url, page_html
+        return _result(verbatim=Verbatim(kind="url", url=url), image_urls=[])
+
+    monkeypatch.setattr(jobs, "ingest_url", fake_ingest_url)
+    await jobs.run_capture_job("job-1", "u-1")
+
+    assert seen["url"] == "https://paywalled.example.com/r/1"
+    assert seen["html"] == "bytes:hh-1/jobs/share-1/page.html"
+    source = fake_db.inserts[1][1]
+    assert source["media_paths"] == []
+    assert source["url"] == "https://paywalled.example.com/r/1"
+    assert fake_db.updates[-1][2]["status"] == "done"
+
+
+async def test_url_job_without_page_fetches_as_before(fake_db, monkeypatch):
+    fake_db.job.update({"kind": "url", "input": "https://example.com/r", "media": None})
+    seen = {}
+
+    async def fake_ingest_url(url, page_html=None):
+        seen["html"] = page_html
+        return _result(verbatim=Verbatim(kind="url", url=url), image_urls=[])
+
+    monkeypatch.setattr(jobs, "ingest_url", fake_ingest_url)
+    await jobs.run_capture_job("job-1", "u-1")
+    assert seen["html"] is None
