@@ -7,7 +7,7 @@
 //
 // Deployed with verify_jwt: false — the personal share key in the body is
 // the credential (see migration 0032_share_capture_keys.sql).
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 const WORKER_URL = 'https://mealy-worker.fly.dev';
 const SOCIAL_HOSTS = ['instagram.com', 'tiktok.com'];
@@ -46,7 +46,7 @@ function payload(input: string): { kind: 'url' | 'social' | 'text'; input: strin
  * short-lived session for the key's owner (admin magic link, verified
  * server-side, never emailed), ping, then revoke that session.
  */
-async function pingWorker(url: string, anonKey: string, admin: ReturnType<typeof createClient>, userId: string, jobId: string) {
+async function pingWorker(url: string, anonKey: string, admin: SupabaseClient, userId: string, jobId: string) {
   try {
     const { data: userData } = await admin.auth.admin.getUserById(userId);
     const email = userData.user?.email;
@@ -81,7 +81,7 @@ const PAGE_HTML_MAX_BYTES = 3_000_000;
 
 /** Save the shared page's HTML next to other capture uploads. */
 async function storePageHtml(
-  admin: ReturnType<typeof createClient>,
+  admin: SupabaseClient,
   householdId: string,
   html: string
 ): Promise<{ path: string; mime: string }[] | null> {

@@ -669,7 +669,32 @@ export default function RecipeSheetScreen() {
   const [scaleSheetOpen, setScaleSheetOpen] = useState(false);
   const [householdEaters, setHouseholdEaters] = useState<number | null>(null);
   const [ratingOpen, setRatingOpen] = useState(false);
-  const cookHistory = useRecipeCookHistory(isNew ? null : (id ?? null));
+  // Rating, notes and cook history belong to the dish, not to one version:
+  // plans and the library point at the original, while My version / low-FODMAP
+  // pages open on the variant's id. Always use the family's original.
+  const familyRootId = isNew ? null : (recipe?.variant_of ?? recipe?.id ?? null);
+  const cookHistory = useRecipeCookHistory(familyRootId);
+  const [familyRating, setFamilyRating] = useState<{
+    rating: number | null;
+    note: string | null;
+    at: string | null;
+  }>({ rating: null, note: null, at: null });
+  const loadFamilyRating = useCallback(async () => {
+    if (!familyRootId) return;
+    const { data, error } = await supabase
+      .from('recipes')
+      .select('rating, household_note, household_note_at')
+      .eq('id', familyRootId)
+      .maybeSingle();
+    // Before migration 0043 the columns don't exist: show "not rated".
+    if (error || !data) return;
+    const row = data as { rating: number | null; household_note: string | null; household_note_at: string | null };
+    setFamilyRating({ rating: row.rating, note: row.household_note, at: row.household_note_at });
+  }, [familyRootId]);
+  useEffect(() => {
+    setFamilyRating({ rating: null, note: null, at: null });
+    void loadFamilyRating();
+  }, [loadFamilyRating]);
   /** Ticked ingredients + done steps, shared with cook mode, kept for the day. */
   const progress = useCookProgress(
     isNew ? null : (id ?? null),
@@ -1139,18 +1164,18 @@ export default function RecipeSheetScreen() {
 
   /** Rating + "Our notes" (0043). False when the save failed (e.g. migration not applied). */
   const saveRating = async (rating: number | null, note: string): Promise<boolean> => {
-    if (!recipe) return false;
+    if (!recipe || !familyRootId) return false;
     const { error } = await supabase
       .from('recipes')
       .update({
         rating,
         household_note: note || null,
-        household_note_at: note !== (recipe.household_note ?? '') ? new Date().toISOString() : (recipe.household_note_at ?? null),
+        household_note_at: note !== (familyRating.note ?? '') ? new Date().toISOString() : familyRating.at,
       })
-      .eq('id', recipe.id);
+      .eq('id', familyRootId);
     if (error) return false;
     markRatingsChanged();
-    void load();
+    await loadFamilyRating();
     return true;
   };
 
@@ -1797,17 +1822,18 @@ export default function RecipeSheetScreen() {
             </View>
 
             {!isNew ? (
-              <RatingRow rating={recipe.rating ?? null} history={cookHistory} onPress={() => setRatingOpen(true)} />
+              <RatingRow rating={familyRating.rating} history={cookHistory} onPress={() => setRatingOpen(true)} />
             ) : null}
-            {recipe.household_note ? (
+            {familyRating.note ? (
               <NotesCard
-                note={recipe.household_note}
+                note={familyRating.note}
                 byName={null}
-                at={recipe.household_note_at ?? null}
+                at={familyRating.at}
                 onEdit={() => setRatingOpen(true)}
               />
             ) : null}
-            {progress.started && canCook && !cookOpen ? (
+            {/* Not after "Done cooking" (every step done): nothing left to resume. */}
+            {progress.started && canCook && !cookOpen && progress.done.size < displaySteps.length ? (
               <ResumeCard
                 step={currentStep(progress.done, displaySteps.length)}
                 totalSteps={displaySteps.length}
@@ -2307,6 +2333,19 @@ export default function RecipeSheetScreen() {
           </View>
         ) : null}
 
+        {/* Running kitchen timers float just above the dock. Kept out of the
+            dock itself so its drop shadow doesn't wrap the pills. */}
+        {editingLists || assignTarget || isNew ? null : (
+          <TimerTray
+            style={{
+              position: 'absolute',
+              left: screenPadding,
+              right: screenPadding,
+              bottom: actionBottom + controlHeight + 12,
+            }}
+          />
+        )}
+
         {/* v3.2: primary action floats inside the sheet, above its bottom edge */}
         {editingLists ? null : (
         <View
@@ -2329,7 +2368,6 @@ export default function RecipeSheetScreen() {
             }),
           }}
         >
-          {!assignTarget && !isNew ? <TimerTray style={{ marginBottom: 10 }} /> : null}
           {assignTarget ? (
             <Button
               label={fmt(d.recipe.addToSlot, {
@@ -2409,7 +2447,9 @@ export default function RecipeSheetScreen() {
           onClose={() => setScaleSheetOpen(false)}
           onApply={(n) => {
             setScaleSheetOpen(false);
-            setScalePick(n === recipe.servings ? null : n / (recipe.servings ?? n));
+            // The saved yield means "as written" (×1); with a planned meal
+            // that must stay explicit, or the plan's people would come back.
+            setScalePick(n === recipe.servings ? (planServings != null ? 1 : null) : n / (recipe.servings ?? n));
           }}
         />
       ) : null}
@@ -2417,8 +2457,8 @@ export default function RecipeSheetScreen() {
       <RatingSheet
         visible={ratingOpen}
         title={displayTitle}
-        rating={recipe.rating ?? null}
-        note={recipe.household_note ?? ''}
+        rating={familyRating.rating}
+        note={familyRating.note ?? ''}
         history={cookHistory}
         onClose={() => setRatingOpen(false)}
         onSave={saveRating}
