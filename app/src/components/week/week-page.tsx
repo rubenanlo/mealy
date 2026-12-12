@@ -17,8 +17,12 @@ import { IdeaSheet } from '@/components/idea-sheet';
 import { PersonChip } from '@/components/person-chip';
 import { Button, Eyebrow, Loading, Muted } from '@/components/ui';
 import { useWeekSummaries } from '@/components/week-chips';
-import { AddMealSheet, type AddPick, type AddRecipe } from '@/components/week/add-meal-sheet';
-import { DayRows } from '@/components/week/day-rows';
+import { AddMealSheet, type AddPick, type AddRecipe, type MenuChoice } from '@/components/week/add-meal-sheet';
+import { DayRows, type DayRowsPick } from '@/components/week/day-rows';
+import { DayView } from '@/components/week/day-view';
+import { SaveMenuSheet, UseMenuSheet, type MenuSlotView } from '@/components/week/menu-sheets';
+import { MonthView } from '@/components/week/month-view';
+import { SlotPickerSheet, type PickerCell } from '@/components/week/slot-picker-sheet';
 import { PersonDayRows } from '@/components/week/person-day-rows';
 import { HomeSheet, type AwayChange } from '@/components/week/home-sheet';
 import { MealSheet, type DishActions, type MealPatch, type SheetDish } from '@/components/week/meal-sheet';
@@ -37,6 +41,8 @@ import { shareEmployeeLink } from '@/lib/employee-link';
 import { computeRecipeFodmap, recipeFodmapTier } from '@/lib/fodmap';
 import { fmt, useI18n } from '@/lib/i18n';
 import { invalidateLists } from '@/lib/list-refresh';
+import { normalizeMealTimes } from '@/lib/meal-times';
+import { deleteMenu, insertRows, loadMenus, saveMenu } from '@/lib/menus';
 import { backOr } from '@/lib/nav';
 import { anchorFromEvent, pickOption } from '@/lib/options';
 import {
@@ -53,7 +59,7 @@ import {
   type PlanEntry,
 } from '@/lib/plan';
 import { copyEntriesToWeek, weekEntryCount } from '@/lib/plan-copy';
-import type { PlanIdea } from '@/lib/plan-ideas';
+import { ideaPayload, isPastDay, type PlanIdea } from '@/lib/plan-ideas';
 import { quotaProgress } from '@/lib/quotas';
 import { supabase } from '@/lib/supabase';
 import {
@@ -73,6 +79,7 @@ import {
   addSuggestions,
   chipWeeks,
   detachPerson,
+  everyoneAway,
   mergeSlot,
   movePeople,
   openMeals,
@@ -82,6 +89,29 @@ import {
   type PersonMeal,
   type SlotChanges,
 } from '@/lib/week-page';
+import {
+  addWeekToCalendar,
+  printWeek,
+  weekIcs,
+  weekPlanHtml,
+  weekPlanText,
+  type ExportLabels,
+  type ExportMeal,
+} from '@/lib/week-export';
+import {
+  canTakeMeals,
+  cellKey,
+  ideaDishes,
+  layMenu,
+  menuItemsFromWeek,
+  menuRows,
+  menuShape,
+  planCopy,
+  planMove,
+  removalIds,
+  type Cell,
+  type Menu,
+} from '@/lib/week-moves';
 import type { IngredientRow as IngredientData } from '@/lib/worker';
 
 interface Person {
@@ -198,7 +228,20 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   const [chainAsk, setChainAsk] = useState<{ entry: PlanEntry; pick: PanelPick; leftovers: PlanEntry[] } | null>(null);
   const [chainChoice, setChainChoice] = useState<'new' | 'off'>('new');
   const [liveSummary, setLiveSummary] = useState<{ meals: number; employee: number } | null>(null);
-  const [toast, setToast] = useState<{ text: string; entryId: string } | null>(null);
+  const [toast, setToast] = useState<{ text: string; entryId: string | null } | null>(null);
+  // ---------- week-plan ideas from Paprika (2026-12-12) ----------
+  /** Day / Week / Month switch; Week is the page as it always was. */
+  const [view, setView] = useState<'day' | 'week' | 'month'>('week');
+  const [dayIndex, setDayIndex] = useState(() => (new Date().getDay() + 6) % 7);
+  const [monthCursor, setMonthCursor] = useState(() => ({ year: new Date().getFullYear(), month: new Date().getMonth() }));
+  /** Select mode (tick meals, then Move / Copy / To ideas / Remove) or Rearrange (pick up, drop). */
+  const [pickMode, setPickMode] = useState<'select' | 'rearrange' | null>(null);
+  const [selected, setSelected] = useState<Cell[]>([]);
+  const [picker, setPicker] = useState<'move' | 'copy' | null>(null);
+  const [picks, setPicks] = useState<Cell[]>([]);
+  const [menus, setMenus] = useState<Menu[]>([]);
+  const [menuOpen, setMenuOpen] = useState<Menu | null>(null);
+  const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadWeek = useCallback(
@@ -259,6 +302,8 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         ]);
         setOlderWeeks(planWeeks.filter((w) => w < addWeeks(currentWeek, -1)).sort().reverse());
         await loadWeek(weekIso);
+        const saved = await loadMenus(householdId);
+        if (!cancelled) setMenus(saved);
       })();
       return () => {
         cancelled = true;
@@ -461,7 +506,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
     else fn();
   };
 
-  const showToast = (text: string, entryId: string) => {
+  const showToast = (text: string, entryId: string | null) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToast({ text, entryId });
     toastTimer.current = setTimeout(() => setToast(null), 4500);
@@ -1135,6 +1180,361 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         .join(', ')
     : '';
 
+  // ---------- select mode, move, copy, rearrange (week-plan ideas, board 2) ----------
+  const hasMeal = (c: Cell) => slotEntries(entries, c.day, c.slot).length > 0;
+  const takes = (c: Cell) => canTakeMeals(weekIso, c, absences, eaterIds);
+  const leavePickMode = () => {
+    setPickMode(null);
+    setSelected([]);
+    setPicks([]);
+    setPicker(null);
+  };
+  const startPickMode = (mode: 'select' | 'rearrange') => {
+    setView('week');
+    setViewPersonId(null);
+    setSelected([]);
+    setPickMode(mode);
+  };
+  const isSelected = (c: Cell) => selected.some((x) => cellKey(x) === cellKey(c));
+
+  /** Write a move: rows change day/slot; leftovers that would come first are removed when asked. */
+  const runMove = (sources: Cell[], targets: Cell[]) => {
+    const move = planMove(entries, sources, targets);
+    const write = async (dropLeftovers: boolean) => {
+      setBusy(true);
+      try {
+        const updates = dropLeftovers ? move.updates.filter((u) => !move.leftoversFirst.includes(u.id)) : move.updates;
+        const results = await Promise.all(
+          updates.map((u) => supabase.from('plan_entries').update({ day: u.day, slot: u.slot }).eq('id', u.id))
+        );
+        if (dropLeftovers && move.leftoversFirst.length > 0) {
+          await supabase.from('plan_entries').delete().in('id', move.leftoversFirst);
+        }
+        if (results.some((r) => r.error)) notify(d.common.genericError, '');
+      } finally {
+        setBusy(false);
+      }
+      setPicker(null);
+      setPicks([]);
+      setSelected([]);
+      if (pickMode === 'select') setPickMode(null);
+      await reload();
+    };
+    if (move.leftoversFirst.length === 0) {
+      void write(false);
+      return;
+    }
+    const left = entries.filter((e) => move.leftoversFirst.includes(e.id));
+    const source = entries.find((e) => e.id === left[0]?.leftover_of);
+    confirmDestructive({
+      title: t.leftoversFirstTitle,
+      message: fmt(t.leftoversFirstBody, {
+        names: eaters
+          .filter((p) => left.some((l) => l.person_ids.includes(p.id)))
+          .map((p) => p.name)
+          .join(', '),
+        title: source ? titleOf(source) : '',
+      }),
+      confirmLabel: t.leftoversDrop,
+      cancelLabel: d.common.cancel,
+      onConfirm: () => void write(true),
+    });
+  };
+
+  const runCopy = async (sources: Cell[], targets: Cell[]) => {
+    setBusy(true);
+    try {
+      const mealPlanId = await ensurePlan();
+      if (!(await insertRows('plan_entries', { meal_plan_id: mealPlanId }, planCopy(entries, sources, targets)))) {
+        notify(d.common.genericError, '');
+      }
+    } catch {
+      notify(d.common.genericError, '');
+    } finally {
+      setBusy(false);
+    }
+    leavePickMode();
+    await reload();
+  };
+
+  const runToIdeas = async () => {
+    const cells = selected;
+    setBusy(true);
+    try {
+      const ideaRows = ideaDishes(entries, cells).map((dish) =>
+        ideaPayload({ householdId, weekStart: weekIso, recipeId: dish.recipe_id, customTitle: dish.custom_title })
+      );
+      if (ideaRows.length > 0) {
+        const { error } = await supabase.from('plan_ideas').insert(ideaRows);
+        if (error) throw error;
+      }
+      await supabase.from('plan_entries').delete().in('id', removalIds(entries, cells));
+      showToast(t.toIdeasDone, null);
+    } catch {
+      notify(d.common.genericError, '');
+    } finally {
+      setBusy(false);
+    }
+    leavePickMode();
+    await reload();
+  };
+
+  const runRemove = () => {
+    const cells = selected;
+    confirmDestructive({
+      title: cells.length === 1 ? t.removeSelTitleOne : fmt(t.removeSelTitleMany, { n: cells.length }),
+      message: t.removeSelBody,
+      confirmLabel: t.selRemove,
+      cancelLabel: d.common.cancel,
+      onConfirm: () =>
+        void (async () => {
+          await supabase.from('plan_entries').delete().in('id', removalIds(entries, cells));
+          leavePickMode();
+          await reload();
+        })(),
+    });
+  };
+
+  const rowsPick: DayRowsPick | undefined = pickMode
+    ? {
+        state: (day, slot) => {
+          const c = { day, slot };
+          if (pickMode === 'select') {
+            if (isPastDay(weekIso, day) || !hasMeal(c)) return 'disabled';
+            return isSelected(c) ? 'selected' : 'idle';
+          }
+          const held = selected[0];
+          if (!held) return !isPastDay(weekIso, day) && hasMeal(c) ? 'idle' : 'disabled';
+          if (cellKey(held) === cellKey(c)) return 'selected';
+          return takes(c) ? 'idle' : 'disabled';
+        },
+        onPress: (day, slot) => {
+          const c = { day, slot };
+          if (pickMode === 'select') {
+            setSelected((prev) => (isSelected(c) ? prev.filter((x) => cellKey(x) !== cellKey(c)) : [...prev, c]));
+            return;
+          }
+          const held = selected[0];
+          if (!held) setSelected([c]);
+          else if (cellKey(held) === cellKey(c)) setSelected([]);
+          else runMove([held], [c]);
+        },
+      }
+    : undefined;
+
+  const pickerCells: PickerCell[] = picker
+    ? Array.from({ length: 7 }, (_, day) =>
+        (['lunch', 'dinner'] as const).map((slot) => {
+          const c = { day, slot };
+          const main = splitSlot(entries, day, slot).main;
+          const ok = takes(c) && (picker === 'move' || !main);
+          return {
+            day,
+            slot,
+            title: main ? titleOf(main) : null,
+            disabled: !ok,
+            note: everyoneAway(absences, day, slot, eaterIds) ? t.goingOut : null,
+          };
+        })
+      ).flat()
+    : [];
+
+  // ---------- menus (board 3) ----------
+  const shapeText = (items: readonly { day: number; slot: MealSlot }[]) => {
+    const { lunches, dinners } = menuShape(items);
+    return [
+      lunches > 0 ? (lunches === 1 ? t.menuLunchOne : fmt(t.menuLunchMany, { n: lunches })) : null,
+      dinners > 0 ? (dinners === 1 ? t.menuDinnerOne : fmt(t.menuDinnerMany, { n: dinners })) : null,
+    ]
+      .filter(Boolean)
+      .join(' + ');
+  };
+  const menuChoices: MenuChoice[] = menus
+    .filter((m) => m.items.length > 0)
+    .map((m) => {
+      const { lunches, dinners } = menuShape(m.items);
+      return { id: m.id, name: m.name, sub: `${shapeText(m.items)} · ${t.menuLaysOut}`, count: lunches + dinners };
+    });
+  const menuSlots: MenuSlotView[] = menuOpen
+    ? layMenu(menuOpen, weekIso, entries, absences, eaterIds).map((slot) => {
+        const dishes = slot.items.filter((i) => !i.leftover_of);
+        const itemTitle = (i: { recipe_id: string | null; custom_title: string | null }) =>
+          i.custom_title ?? (i.recipe_id ? recipeById.get(i.recipe_id)?.title : undefined) ?? d.plan.recipeFallback;
+        const leftoverLines = slot.items
+          .filter((i) => i.leftover_of)
+          .map((l) => {
+            const from = menuOpen.items.find((i) => i.id === l.leftover_of);
+            const names = eaters.filter((p) => l.person_ids.includes(p.id)).map((p) => p.name);
+            return fmt(d.routine.leftoverRow, { names: names.join(', '), title: from ? itemTitle(from) : itemTitle(l) });
+          });
+        const cook = dishes.some((i) => i.assigned_cook === 'employee') ? d.plan.employeeCooks : null;
+        return {
+          ...slot,
+          title: (dishes.length > 0 ? dishes : slot.items).map(itemTitle).join(' + '),
+          sub: [cook, ...leftoverLines].filter(Boolean).join(' · ') || null,
+        };
+      })
+    : [];
+
+  const addFromMenu = async (slots: MenuSlotView[]) => {
+    const menu = menuOpen;
+    if (!menu) return;
+    setBusy(true);
+    try {
+      const mealPlanId = await ensurePlan();
+      const rows = menuRows(slots, absences, eaterIds);
+      if (!(await insertRows('plan_entries', { meal_plan_id: mealPlanId }, rows))) throw new Error('insert');
+      setMenuOpen(null);
+      showToast(fmt(t.menusAdded, { n: slots.length, name: menu.name }), null);
+    } catch {
+      notify(d.common.genericError, '');
+    } finally {
+      setBusy(false);
+    }
+    await reload();
+  };
+
+  const removeMenu = () => {
+    const menu = menuOpen;
+    if (!menu) return;
+    confirmDestructive({
+      title: fmt(t.deleteMenuTitle, { name: menu.name }),
+      message: t.deleteMenuBody,
+      confirmLabel: t.deleteMenu,
+      cancelLabel: d.common.cancel,
+      onConfirm: () =>
+        void (async () => {
+          if (!(await deleteMenu(menu.id))) {
+            notify(d.common.genericError, '');
+            return;
+          }
+          setMenuOpen(null);
+          setMenus((prev) => prev.filter((m) => m.id !== menu.id));
+        })(),
+    });
+  };
+
+  const saveWeekAsMenu = async (name: string) => {
+    setBusy(true);
+    try {
+      const id = await saveMenu(householdId, name, menuItemsFromWeek(entries));
+      if (!id) throw new Error('save');
+      setSaveMenuOpen(false);
+      setMenus(await loadMenus(householdId));
+      showToast(fmt(t.menuSaved, { name: name.trim() }), null);
+    } catch {
+      notify(d.common.genericError, '');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ---------- print, share, calendar (board 3) ----------
+  const exportMeals = (): ExportMeal[] => {
+    const meals: ExportMeal[] = [];
+    for (let day = 0; day < 7; day += 1) {
+      for (const slot of ['lunch', 'dinner'] as const) {
+        const { main, sides, plates, leftovers } = splitSlot(entries, day, slot);
+        if (!main) continue;
+        const cooked = [main, ...sides, ...plates.flatMap((p) => [p.dish, ...p.sides])];
+        const details = [
+          ...plates.map((p) =>
+            fmt(t.plateRow, {
+              names: eaters
+                .filter((e) => p.dish.person_ids.includes(e.id))
+                .map((e) => e.name)
+                .join(', '),
+              title: [p.dish, ...p.sides].map(titleOf).join(' + '),
+            })
+          ),
+          ...leftovers.map((l) => {
+            const source = entries.find((e) => e.id === l.leftover_of);
+            const names = eaters.filter((p) => l.person_ids.includes(p.id)).map((p) => p.name);
+            return fmt(d.routine.leftoverRow, { names: names.join(', '), title: source ? titleOf(source) : titleOf(l) });
+          }),
+          ...(cooked.some((e) => e.assigned_cook === 'employee') ? [d.plan.employeeCooks] : []),
+          ...cooked.map((e) => e.instructions?.trim()).filter((x): x is string => !!x),
+        ];
+        meals.push({ day, slot, title: [main, ...sides].map(titleOf).join(' + '), details });
+      }
+    }
+    return meals;
+  };
+  const exportLabels: ExportLabels = {
+    heading: fmt(d.plan.weekOf, { date: weekRange }),
+    days: d.common.days,
+    slot: slotLabel,
+    goingOut: t.goingOut,
+  };
+  const outCells = () =>
+    new Set(
+      Array.from({ length: 7 }, (_, day) =>
+        (['lunch', 'dinner'] as const).filter((slot) => everyoneAway(absences, day, slot, eaterIds)).map((slot) => `${day}-${slot}`)
+      ).flat()
+    );
+  const printPlan = () => {
+    const meals = exportMeals();
+    const out = outCells();
+    void printWeek(
+      weekPlanHtml(weekIso, meals, out, exportLabels),
+      weekPlanText(weekIso, meals, out, exportLabels),
+      exportLabels.heading,
+      t.printCopied
+    );
+  };
+  const addToCalendar = async () => {
+    const { data: hh } = await supabase.from('households').select('meal_times').eq('id', householdId).single();
+    const times = normalizeMealTimes((hh as { meal_times?: unknown } | null)?.meal_times);
+    await addWeekToCalendar(weekIcs(weekIso, exportMeals(), times), `mealy-${weekIso}.ics`, t.calendarFail);
+  };
+
+  // ---------- Day / Week / Month (board 1) ----------
+  const goToday = () => {
+    setWeekIso(currentWeek);
+    setDayIndex((new Date().getDay() + 6) % 7);
+    setMonthCursor({ year: new Date().getFullYear(), month: new Date().getMonth() });
+  };
+  const switchView = (next: 'day' | 'week' | 'month') => {
+    if (next !== 'week') leavePickMode();
+    if (next === 'month') {
+      const shown = dayDate(weekIso, view === 'day' ? dayIndex : 0);
+      setMonthCursor({ year: shown.getFullYear(), month: shown.getMonth() });
+    }
+    if (next === 'day' && view !== 'day') setDayIndex(weekIso === currentWeek ? (new Date().getDay() + 6) % 7 : 0);
+    setView(next);
+  };
+  const stepDay = (delta: number) => {
+    const next = dayIndex + delta;
+    if (next < 0) {
+      setWeekIso(addWeeks(weekIso, -1));
+      setDayIndex(6);
+    } else if (next > 6) {
+      setWeekIso(addWeeks(weekIso, 1));
+      setDayIndex(0);
+    } else setDayIndex(next);
+  };
+  const stepMonth = (delta: number) =>
+    setMonthCursor(({ year, month }) => {
+      const date = new Date(year, month + delta, 1);
+      return { year: date.getFullYear(), month: date.getMonth() };
+    });
+  const shownDay = dayDate(weekIso, dayIndex);
+  const shownDayIsToday = shownDay.toDateString() === new Date().toDateString();
+  const headerEyebrow =
+    view === 'day'
+      ? shownDayIsToday
+        ? d.plan.today
+        : shownDay.toLocaleDateString(locale, { weekday: 'long' })
+      : view === 'month'
+        ? t.viewMonth
+        : weekEyebrow;
+  const headerTitle =
+    view === 'day'
+      ? shownDay.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' })
+      : view === 'month'
+        ? new Date(monthCursor.year, monthCursor.month, 1).toLocaleDateString(locale, { month: 'long', year: 'numeric' })
+        : weekRange;
+
   // ---------- derived UI bits ----------
   const addTitle = (() => {
     if (!addTarget) return '';
@@ -1173,7 +1573,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   const showReview = loaded && entries.length > 0 && !isPastWeek;
   // Once approved, the review step is done: the header badge opens the
   // approved sheet, so the bar only stays for filling open slots.
-  const showBar = showFill || (showReview && !approved);
+  const showBar = view === 'week' && !pickMode && (showFill || (showReview && !approved));
   /** One primary action: AI while several meals are open, then the review. */
   const fillPrimary = showFill && (open.length >= 3 || !showReview);
   const outPeople = new Set(absences.map((a) => a.person_id).filter((id) => eaterIds.includes(id))).size;
@@ -1193,6 +1593,13 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
             ]
           : []),
         { label: t.menuSaveIdea, onPress: () => setIdeaSheetOpen(true) },
+        ...(!isPastWeek && entries.length > 0
+          ? [
+              { label: t.menuSelect, onPress: () => startPickMode('select') },
+              { label: t.menuRearrange, onPress: () => startPickMode('rearrange') },
+            ]
+          : []),
+        ...(entries.length > 0 ? [{ label: t.menuSaveMenu, onPress: () => setSaveMenuOpen(true) }] : []),
         ...(entries.length > 0 ? [{ label: t.menuCopy, onPress: copyToWeek }] : []),
         ...(!isPastWeek
           ? [
@@ -1200,6 +1607,12 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
                 label: d.planImport.entry,
                 onPress: () => router.push({ pathname: '/plan/import', params: { week: weekIso } }),
               },
+            ]
+          : []),
+        ...(entries.length > 0
+          ? [
+              { label: t.menuPrint, onPress: printPlan },
+              { label: t.menuCalendar, onPress: () => void addToCalendar() },
             ]
           : []),
         ...(plan ? [{ label: t.menuDelete, destructive: true, onPress: () => setDeleteOpen(true) }] : []),
@@ -1265,7 +1678,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
       <ScrollView
         contentContainerStyle={{
           paddingHorizontal: screenPadding,
-          paddingBottom: insets.bottom + tabBarClearance + (showBar ? 72 : 0),
+          paddingBottom: insets.bottom + tabBarClearance + (showBar || pickMode ? 72 : 0),
           gap: 14,
         }}
       >
@@ -1282,7 +1695,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
             </Pressable>
           ) : null}
           <View style={{ flex: 1, gap: 2 }}>
-            <Eyebrow>{weekEyebrow.toUpperCase()}</Eyebrow>
+            <Eyebrow>{headerEyebrow.toUpperCase()}</Eyebrow>
             <Text
               accessibilityRole="header"
               numberOfLines={1}
@@ -1290,9 +1703,31 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               minimumFontScale={0.7}
               style={{ color: colors.text, fontFamily: fonts.display, fontSize: fontSize.sectionHead, letterSpacing: -0.3 }}
             >
-              {weekRange}
+              {headerTitle}
             </Text>
           </View>
+          {view !== 'week'
+            ? ([-1, 1] as const).map((delta) => (
+                <Pressable
+                  key={delta}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    view === 'day' ? (delta < 0 ? t.prevDay : t.nextDay) : delta < 0 ? t.prevMonth : t.nextMonth
+                  }
+                  onPress={() => (view === 'day' ? stepDay(delta) : stepMonth(delta))}
+                  style={({ pressed }) => ({
+                    width: minTapTarget,
+                    height: minTapTarget,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    borderRadius: minTapTarget / 2,
+                    backgroundColor: pressed ? colors.cardPressed : 'transparent',
+                  })}
+                >
+                  <Ionicons name={delta < 0 ? 'chevron-back' : 'chevron-forward'} size={20} color={colors.text} />
+                </Pressable>
+              ))
+            : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t.weekMoreA11y}
@@ -1311,6 +1746,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         </View>
 
         {/* Week chips */}
+        {view === 'week' ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -1361,10 +1797,109 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
             );
           })}
         </ScrollView>
+        ) : null}
 
-        {!loaded ? <Loading /> : null}
+        {/* Day / Week / Month switch + Today (week-plan ideas, board 1) */}
+        {pickMode ? null : (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View
+              accessibilityRole="tablist"
+              style={{ flex: 1, flexDirection: 'row', padding: 3, borderRadius: 12, backgroundColor: colors.bgGrouped }}
+            >
+              {(['day', 'week', 'month'] as const).map((v) => {
+                const on = view === v;
+                const label = v === 'day' ? t.viewDay : v === 'week' ? t.viewWeek : t.viewMonth;
+                return (
+                  <Pressable
+                    key={v}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={fmt(t.viewA11y, { view: label })}
+                    onPress={() => switchView(v)}
+                    style={{
+                      flex: 1,
+                      minHeight: 38,
+                      borderRadius: 9,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: on ? colors.bg : 'transparent',
+                    }}
+                  >
+                    <Text style={{ color: colors.text, fontFamily: on ? fonts.uiSemi : fonts.ui, fontSize: fontSize.small }}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Pill label={t.todayBtn} onPress={goToday} />
+          </View>
+        )}
 
-        {loaded ? (
+        {pickMode ? (
+          <View style={{ gap: 2 }}>
+            <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.base }}>
+              {pickMode === 'select'
+                ? selected.length === 0
+                  ? t.selectHint
+                  : selected.length === 1
+                    ? t.selectedOne
+                    : fmt(t.selectedMany, { n: selected.length })
+                : t.menuRearrange}
+            </Text>
+            {pickMode === 'rearrange' ? (
+              <Muted>
+                {selected[0]
+                  ? fmt(t.rearrangePicked, {
+                      title: (() => {
+                        const main = splitSlot(entries, selected[0].day, selected[0].slot).main;
+                        return main ? titleOf(main) : '';
+                      })(),
+                    })
+                  : t.rearrangeHint}
+              </Muted>
+            ) : null}
+          </View>
+        ) : null}
+
+        {view === 'month' && householdId ? (
+          <MonthView
+            householdId={householdId}
+            year={monthCursor.year}
+            month={monthCursor.month}
+            eaterIds={eaterIds}
+            selectedWeek={weekIso}
+            refreshKey={summaryKey}
+            onOpenDay={(week, day) => {
+              setWeekIso(week);
+              setDayIndex(day);
+              setView('day');
+            }}
+          />
+        ) : null}
+
+        {view !== 'month' && !loaded ? <Loading /> : null}
+
+        {view === 'day' && loaded ? (
+          <DayView
+            day={dayIndex}
+            entries={entries}
+            absences={absences}
+            eaters={eaters}
+            recipeById={recipeById}
+            readOnly={isPastDay(weekIso, dayIndex)}
+            onOpen={(entry) => setOpenEntryId(entry.id)}
+            onRecipe={(entry, servings) => {
+              if (entry.recipe_id) {
+                router.push({ pathname: '/recipe/[id]', params: { id: entry.recipe_id, planServings: String(servings) } });
+              }
+            }}
+            onAdd={(day, slot) => setAddTarget({ mode: 'add', day, slot })}
+            onAddFor={(day, slot, personIds) => setAddTarget({ mode: 'plate', day, slot, personIds })}
+          />
+        ) : null}
+
+        {view === 'week' && loaded ? (
           <>
             {/* Status: progress, balance and plan state on one line; ideas on the next */}
             <View style={{ gap: 4 }}>
@@ -1463,7 +1998,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               </View>
             ) : null}
 
-            {eaters.length > 1 ? (
+            {eaters.length > 1 && !pickMode ? (
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -1538,6 +2073,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               onOpen={(entry) => setOpenEntryId(entry.id)}
               onAddFor={(day, slot, personIds) => setAddTarget({ mode: 'plate', day, slot, personIds })}
               onHome={() => setHomeOpen(true)}
+              pick={rowsPick}
             />
             )}
           </>
@@ -1550,7 +2086,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
             position: 'absolute',
             left: screenPadding,
             right: screenPadding,
-            bottom: insets.bottom + floatingActionOffset + (showBar ? 64 : 0),
+            bottom: insets.bottom + floatingActionOffset + (showBar || pickMode ? 64 : 0),
             backgroundColor: colors.text,
             borderRadius: 12,
             paddingHorizontal: 14,
@@ -1563,18 +2099,20 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
           <Text numberOfLines={1} style={{ flex: 1, color: colors.bg, fontFamily: fonts.ui, fontSize: fontSize.small }}>
             {toast.text}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              setOpenEntryId(toast.entryId);
-              setToast(null);
-            }}
-            hitSlop={10}
-          >
-            <Text style={{ color: colors.bg, fontFamily: fonts.uiSemi, fontSize: fontSize.small, textDecorationLine: 'underline' }}>
-              {t.edit}
-            </Text>
-          </Pressable>
+          {toast.entryId ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                setOpenEntryId(toast.entryId);
+                setToast(null);
+              }}
+              hitSlop={10}
+            >
+              <Text style={{ color: colors.bg, fontFamily: fonts.uiSemi, fontSize: fontSize.small, textDecorationLine: 'underline' }}>
+                {t.edit}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
 
@@ -1614,6 +2152,133 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         </View>
       ) : null}
 
+      {pickMode ? (
+        <View
+          pointerEvents="box-none"
+          style={{
+            position: 'absolute',
+            left: screenPadding,
+            right: screenPadding,
+            bottom: insets.bottom + floatingActionOffset,
+            flexDirection: 'row',
+            gap: 8,
+            padding: 6,
+            borderRadius: 16,
+            backgroundColor: colors.text,
+            ...Platform.select({
+              ios: { shadowColor: '#000000', shadowOpacity: 0.12, shadowRadius: 16, shadowOffset: { width: 0, height: 4 } },
+              android: { elevation: 8 },
+              web: { boxShadow: '0 4px 16px rgba(0, 0, 0, 0.12)' } as object,
+              default: {},
+            }),
+          }}
+        >
+          {(pickMode === 'select'
+            ? ([
+                ['move', t.selMove, 'swap-vertical-outline'],
+                ['copy', t.selCopy, 'copy-outline'],
+                ['ideas', t.selIdeas, 'bulb-outline'],
+                ['remove', t.selRemove, 'trash-outline'],
+              ] as const)
+            : []
+          ).map(([key, label, icon]) => (
+            <Pressable
+              key={key}
+              accessibilityRole="button"
+              disabled={selected.length === 0 || busy}
+              onPress={() => {
+                if (key === 'move' || key === 'copy') {
+                  setPicks([]);
+                  setPicker(key);
+                } else if (key === 'ideas') void runToIdeas();
+                else runRemove();
+              }}
+              style={({ pressed }) => ({
+                flex: 1,
+                minHeight: 50,
+                borderRadius: 12,
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 2,
+                opacity: selected.length === 0 ? 0.4 : pressed ? 0.7 : 1,
+              })}
+            >
+              <Ionicons name={icon} size={18} color={key === 'remove' ? colors.accentText : colors.bg} />
+              <Text style={{ color: colors.bg, fontFamily: fonts.uiSemi, fontSize: 12 }}>{label}</Text>
+            </Pressable>
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            onPress={leavePickMode}
+            style={({ pressed }) => ({
+              flex: pickMode === 'select' ? undefined : 1,
+              minHeight: 50,
+              paddingHorizontal: 16,
+              borderRadius: 12,
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: colors.bg,
+              opacity: pressed ? 0.8 : 1,
+            })}
+          >
+            <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.base }}>{t.selDone}</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <SlotPickerSheet
+        visible={picker !== null}
+        mode={picker ?? 'move'}
+        sources={selected}
+        cells={pickerCells}
+        dayLabel={(day) => d.common.days[day]!.slice(0, 3)}
+        picks={picks}
+        onPick={(cell) =>
+          setPicks((prev) =>
+            prev.some((p) => cellKey(p) === cellKey(cell))
+              ? prev.filter((p) => cellKey(p) !== cellKey(cell))
+              : prev.length < selected.length
+                ? [...prev, { day: cell.day, slot: cell.slot }]
+                : prev
+          )
+        }
+        onClear={() => setPicks([])}
+        busy={busy}
+        onConfirm={() => {
+          const sources = selected;
+          const targets = picks;
+          if (picker === 'copy') void runCopy(sources, targets);
+          else {
+            setPicker(null);
+            afterSheet(() => runMove(sources, targets));
+          }
+        }}
+        onClose={() => {
+          setPicker(null);
+          setPicks([]);
+        }}
+      />
+
+      <UseMenuSheet
+        visible={menuOpen !== null}
+        name={menuOpen?.name ?? ''}
+        shape={menuOpen ? shapeText(menuOpen.items) : ''}
+        weekLabel={weekRange}
+        slots={menuSlots}
+        busy={busy}
+        onAdd={(slots) => void addFromMenu(slots)}
+        onDelete={removeMenu}
+        onClose={() => setMenuOpen(null)}
+      />
+
+      <SaveMenuSheet
+        visible={saveMenuOpen}
+        shape={shapeText(entries)}
+        busy={busy}
+        onSave={(name) => void saveWeekAsMenu(name)}
+        onClose={() => setSaveMenuOpen(false)}
+      />
+
       <AddMealSheet
         visible={addTarget !== null}
         title={addTitle}
@@ -1628,6 +2293,12 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         ideaIdByRecipe={addTarget?.mode === 'side' ? new Map() : ideaIdByRecipe}
         gapsLabel={addTarget?.mode === 'side' ? t.sides : undefined}
         leftovers={addTarget !== null && addTarget.mode !== 'side'}
+        menus={addTarget?.mode === 'add' ? menuChoices : []}
+        onPickMenu={(id) => {
+          const menu = menus.find((m) => m.id === id) ?? null;
+          setAddTarget(null);
+          afterSheet(() => setMenuOpen(menu));
+        }}
         onPick={(pick) => void onPick(pick)}
         onClose={() => {
           const target = addTarget;

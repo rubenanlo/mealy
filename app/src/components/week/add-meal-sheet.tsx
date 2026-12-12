@@ -27,6 +27,16 @@ export interface CustomIdea {
 /** Width of a "Recently cooked" photo card: about 2½ fit across a phone. */
 const RECENT_CARD_WIDTH = 128;
 
+/** A saved menu offered in add mode ("Menus", week-plan ideas board 3). */
+export interface MenuChoice {
+  id: string;
+  name: string;
+  /** "5 dinners · lays out from Mon" */
+  sub: string;
+  /** How many meal slots it fills, shown on its badge. */
+  count: number;
+}
+
 export type AddPick = { recipeId: string; ideaId?: string } | { customTitle: string; ideaId?: string };
 
 const fold = (s: string) =>
@@ -50,6 +60,8 @@ export function AddMealSheet({
   ideaIdByRecipe,
   gapsLabel,
   leftovers = false,
+  menus = [],
+  onPickMenu,
   onPick,
   onClose,
 }: {
@@ -66,6 +78,9 @@ export function AddMealSheet({
   gapsLabel?: string;
   /** Offer a one-tap "Leftovers" meal as the first row. */
   leftovers?: boolean;
+  /** Saved menus (add mode on an empty slot only). */
+  menus?: MenuChoice[];
+  onPickMenu?: (menuId: string) => void;
   onPick: (pick: AddPick) => void;
   onClose: () => void;
 }) {
@@ -328,6 +343,47 @@ export function AddMealSheet({
                   ))}
                 </View>
               ) : null}
+            </View>
+          ) : null}
+          {menus.length > 0 && onPickMenu ? (
+            <View style={{ gap: 4 }}>
+              <Eyebrow>{t.menusSection}</Eyebrow>
+              {menus.map((menu) => (
+                <Pressable
+                  key={menu.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${menu.name}, ${menu.sub}`}
+                  onPress={() => onPickMenu(menu.id)}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    minHeight: 56,
+                    borderRadius: radius.card,
+                    backgroundColor: pressed ? colors.cardPressed : 'transparent',
+                  })}
+                >
+                  <View
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: radius.thumb,
+                      backgroundColor: colors.text,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Text style={{ color: colors.bg, fontFamily: fonts.uiSemi, fontSize: fontSize.base }}>{menu.count}</Text>
+                  </View>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text numberOfLines={1} style={{ color: colors.text, fontFamily: fonts.uiMedium, fontSize: fontSize.base }}>
+                      {menu.name}
+                    </Text>
+                    <Muted numberOfLines={1}>{menu.sub}</Muted>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                </Pressable>
+              ))}
             </View>
           ) : null}
           {section(gapsLabel ?? t.gapsSection, suggestions.gaps, (r) =>

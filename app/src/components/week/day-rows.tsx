@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { PersonChip, type PersonLike } from '@/components/person-chip';
@@ -13,6 +14,13 @@ interface RecipeLike {
   id: string;
   title: string;
   cover_image_path: string | null;
+}
+
+/** Select mode / Rearrange (week-plan ideas, board 2): how a slot shows and what tapping it does. */
+export interface DayRowsPick {
+  /** selected = ticked (select) or picked up (rearrange); disabled = can't take part. */
+  state: (day: number, slot: MealSlot) => 'selected' | 'idle' | 'disabled';
+  onPress: (day: number, slot: MealSlot) => void;
 }
 
 /**
@@ -34,6 +42,8 @@ export function DayRows({
   onOpen,
   onAddFor,
   onHome,
+  pick,
+  days,
 }: {
   weekIso: string;
   entries: PlanEntry[];
@@ -48,6 +58,10 @@ export function DayRows({
   /** Add a dish just for these people (they're home but the meal's dish is for someone else). */
   onAddFor: (day: number, slot: MealSlot, personIds: string[]) => void;
   onHome: () => void;
+  /** When set, rows are compact and tapping selects instead of opening. */
+  pick?: DayRowsPick;
+  /** Only these days (default: the whole week). */
+  days?: readonly number[];
 }) {
   const { colors } = useTheme();
   const { d, locale } = useI18n();
@@ -59,7 +73,7 @@ export function DayRows({
 
   return (
     <View>
-      {Array.from({ length: 7 }, (_, day) => {
+      {(days ?? [0, 1, 2, 3, 4, 5, 6]).map((day, i) => {
         const date = dayDate(weekIso, day);
         const past = isPastDay(weekIso, day);
         const isToday = day === todayIndex;
@@ -67,7 +81,7 @@ export function DayRows({
           <View
             key={day}
             style={{
-              borderTopWidth: day === 0 ? 0 : 1,
+              borderTopWidth: i === 0 ? 0 : 1,
               borderTopColor: colors.border,
               paddingVertical: 8,
               opacity: past && !isToday ? 0.55 : 1,
@@ -77,7 +91,7 @@ export function DayRows({
               accessibilityRole="button"
               accessibilityLabel={`${d.common.days[day]} · ${t.homeA11y}`}
               onPress={onHome}
-              disabled={readOnly}
+              disabled={readOnly || !!pick}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 40 }}
             >
               <Text style={{ flex: 1, color: colors.text, fontFamily: fonts.display, fontSize: 18 }}>
@@ -117,6 +131,53 @@ export function DayRows({
                   {slotLabel(slot).toUpperCase()}
                 </Text>
               );
+              if (pick) {
+                const state = pick.state(day, slot);
+                const dishTitle = main
+                  ? [main, ...sides, ...plates.flatMap((p) => [p.dish, ...p.sides])].map(titleOf).join(' + ')
+                  : out
+                    ? t.goingOut
+                    : '—';
+                return (
+                  <Pressable
+                    key={slot}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: state === 'selected', disabled: state === 'disabled' }}
+                    accessibilityLabel={fmt(t.selA11y, { slot: `${d.common.days[day]} ${slotLabel(slot)}` })}
+                    disabled={state === 'disabled'}
+                    onPress={() => pick.onPress(day, slot)}
+                    style={({ pressed }) => ({
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      minHeight: 52,
+                      paddingHorizontal: 6,
+                      marginHorizontal: -6,
+                      borderRadius: radius.card,
+                      opacity: state === 'disabled' ? 0.4 : 1,
+                      backgroundColor: state === 'selected' ? colors.bgGrouped : pressed ? colors.cardPressed : 'transparent',
+                    })}
+                  >
+                    {label(54)}
+                    <Text
+                      numberOfLines={2}
+                      style={{
+                        flex: 1,
+                        color: main ? colors.text : colors.textMuted,
+                        fontFamily: main ? fonts.uiMedium : fonts.ui,
+                        fontSize: fontSize.small,
+                      }}
+                    >
+                      {dishTitle}
+                    </Text>
+                    <Ionicons
+                      name={state === 'selected' ? 'checkmark-circle' : 'ellipse-outline'}
+                      size={24}
+                      color={state === 'selected' ? colors.text : colors.border}
+                    />
+                  </Pressable>
+                );
+              }
               if (!main) {
                 if (out || past || readOnly) {
                   return (
