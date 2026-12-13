@@ -70,6 +70,8 @@ export function IdeaSheet({
       .from('recipes')
       .select('id, title, recipe_translations(locale, title)')
       .eq('household_id', householdId)
+        // Originals only: a "My version" row has the same title and would list twice.
+      .is('variant_of', null)
       .order('title')
       .then(({ data }) => {
         if (cancelled || !data) return;

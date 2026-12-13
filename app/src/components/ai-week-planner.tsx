@@ -90,6 +90,8 @@ export interface PlannerRecipe {
   ingredients?: IngredientRow[];
   meal_type?: string | null;
   dish_type?: string | null;
+  /** Set on a "My version" row; those stay out of suggestions and search. */
+  variant_of?: string | null;
 }
 
 /** What the week screen already computes for "Choose for us": candidates, quotas, history. */
@@ -153,6 +155,8 @@ export function AiWeekPlanner(props: {
   const employee = useMemo(() => persons.find((p) => p.is_employee) ?? null, [persons]);
   const child = useMemo(() => findSchoolChild(persons), [persons]);
   const recipeById = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes]);
+  /** Originals only: a "My version" shares its original's title and would list twice. */
+  const pickable = useMemo(() => recipes.filter((r) => !r.variant_of), [recipes]);
   const totalSteps = employee ? 4 : 3;
 
   const [step, setStep] = useState<Step>(1);
@@ -294,14 +298,14 @@ export function AiWeekPlanner(props: {
 
   const recipeRoutine = useMemo<RoutineRecipe[]>(
     () =>
-      recipes.map((r) => ({
+      pickable.map((r) => ({
         id: r.id,
         title: r.title,
         isSalad: isSalad(r),
         ingredients: (r.ingredients ?? []).map((i) => i.name).filter(Boolean),
         category: resolveProteinCategory(r.tags, r.ingredients, index),
       })),
-    [recipes, index]
+    [pickable, index]
   );
   const favs = useMemo(
     () =>
@@ -1244,7 +1248,7 @@ export function AiWeekPlanner(props: {
   const ideaRecipeIds = new Set(preferIds);
 
   const sidePicker = (key: string, day: number, slot: MealSlot) => {
-    const suggestions = sideSuggestions(recipes, sideQuery);
+    const suggestions = sideSuggestions(pickable, sideQuery);
     const typed = sideQuery.trim();
     return (
       <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, gap: 8, marginTop: 6, backgroundColor: colors.card }}>
