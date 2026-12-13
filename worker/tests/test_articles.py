@@ -208,3 +208,97 @@ async def test_classifier_failure_falls_back_to_recipe_path(reel_db, monkeypatch
     await jobs.run_capture_job("job-1", "u-1")
     # no canonical → the old no_recipe failure, unchanged
     assert reel_db.updates[-1][2]["error"] == jobs.ERROR_NO_RECIPE
+
+
+# --- jobs: the person's "Save it as" choice -----------------------------------
+
+
+def _full_recipe():
+    return CanonicalRecipe(
+        title="T", language="en",
+        ingredients=[Ingredient(raw=x, name=x) for x in "abc"],
+        steps=["1", "2"], confidence=0.9,
+    )
+
+
+async def _no_classify(v):
+    raise AssertionError("the person chose; Mealy must not classify")
+
+
+async def _write(v):
+    return {"content": _content("Guide"), "read_minutes": 3, "technique": None}
+
+
+async def test_save_as_article_writes_one_even_for_a_full_recipe(reel_db, monkeypatch):
+    async def fake_ingest(db, job):
+        return _reel(_full_recipe())
+
+    monkeypatch.setattr(jobs, "_ingest", fake_ingest)
+    monkeypatch.setattr(articles, "classify_reel", _no_classify)
+    monkeypatch.setattr(articles, "write_reel_article", _write)
+    await jobs.run_capture_job("job-1", "u-1", "article")
+    assert [t for t, _ in reel_db.inserts] == ["articles"]
+    assert reel_db.updates[-1][2]["article_id"] == "recipe-1"
+
+
+async def test_save_as_recipe_never_writes_an_article(reel_db, monkeypatch):
+    async def fake_ingest(db, job):
+        return _reel(_full_recipe())
+
+    async def no_write(v):
+        raise AssertionError("recipe was chosen")
+
+    monkeypatch.setattr(jobs, "_ingest", fake_ingest)
+    monkeypatch.setattr(articles, "classify_reel", _no_classify)
+    monkeypatch.setattr(articles, "write_reel_article", no_write)
+    await jobs.run_capture_job("job-1", "u-1", "recipe")
+    assert [t for t, _ in reel_db.inserts][:2] == ["recipes", "recipe_sources"]
+
+
+async def test_save_as_article_works_for_a_web_page(reel_db, monkeypatch):
+    reel_db.job["kind"] = "url"
+    seen = {}
+
+    async def fake_ingest(db, job):
+        return IngestResult(
+            verbatim=Verbatim(kind="url", url=job["input"], page_text="How to sear a steak"),
+            canonical=None,
+        )
+
+    async def write(v):
+        seen["kind"] = v.kind
+        return await _write(v)
+
+    monkeypatch.setattr(jobs, "_ingest", fake_ingest)
+    monkeypatch.setattr(articles, "write_reel_article", write)
+    await jobs.run_capture_job("job-1", "u-1", "article")
+    assert seen == {"kind": "url"}
+    assert [t for t, _ in reel_db.inserts] == ["articles"]
+
+
+async def test_save_as_article_falls_back_to_recipe_when_writing_fails(reel_db, monkeypatch):
+    async def fake_ingest(db, job):
+        return _reel(_full_recipe())
+
+    async def broken(v):
+        raise RuntimeError("model down")
+
+    monkeypatch.setattr(jobs, "_ingest", fake_ingest)
+    monkeypatch.setattr(articles, "write_reel_article", broken)
+    await jobs.run_capture_job("job-1", "u-1", "article")
+    assert [t for t, _ in reel_db.inserts][:2] == ["recipes", "recipe_sources"]
+
+
+def test_verbatim_block_caps_page_text():
+    block = articles._verbatim_block(Verbatim(kind="url", page_text="x" * 50_000))
+    assert "<page_text>" in block and len(block) < articles.PAGE_TEXT_LIMIT + 100
+    assert articles.has_article_words(Verbatim(kind="url", json_ld={"name": "x"}))
+    assert not articles.has_article_words(Verbatim(kind="url", url="https://a.b"))
+
+
+def test_job_body_defaults_to_auto():
+    from mealy_worker.main import JobBody
+
+    assert JobBody(job_id="j").save_as == "auto"
+    with pytest.raises(ValueError):
+        JobBody(job_id="j", save_as="other")

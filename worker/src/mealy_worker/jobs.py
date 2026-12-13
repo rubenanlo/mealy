@@ -193,16 +193,28 @@ async def _store_translations(db: SupabaseDb, recipe_id: str, recipe: dict) -> N
         await db.update("recipes", {"id": recipe_id}, {"language": reply.source_language})
 
 
-async def _reel_article(db: SupabaseDb, job: dict, result: IngestResult) -> str | None:
-    """When a shared reel teaches a technique rather than a full recipe,
-    write it up as a Kitchen Notes article and return its id; else None
-    (the job carries on as a recipe import, exactly as before)."""
-    if job["kind"] != "social" or not articles.has_video_words(result.verbatim):
+async def _reel_article(
+    db: SupabaseDb, job: dict, result: IngestResult, save_as: str = "auto"
+) -> str | None:
+    """When a shared link should become a Kitchen Notes article, write it up
+    and return its id; else None (the job carries on as a recipe import,
+    exactly as before).
+
+    ``save_as`` is the person's choice on the import screen: "recipe" never
+    writes an article, "article" always does for a link with words to work
+    from, and "auto" lets Mealy sort reels (technique vs full recipe)."""
+    if save_as == "recipe":
         return None
-    if articles.looks_like_full_recipe(result.canonical):
-        return None  # a real recipe stays a recipe import, as before
-    if await articles.classify_reel(result.verbatim) != "technique":
-        return None
+    if save_as == "article":
+        if job["kind"] not in ("social", "url") or not articles.has_article_words(result.verbatim):
+            return None
+    else:
+        if job["kind"] != "social" or not articles.has_video_words(result.verbatim):
+            return None
+        if articles.looks_like_full_recipe(result.canonical):
+            return None  # a real recipe stays a recipe import, as before
+        if await articles.classify_reel(result.verbatim) != "technique":
+            return None
     written = await articles.write_reel_article(result.verbatim)
     guides = await db.select(
         "articles", {"household_id": job["household_id"], "kind": "technique"}, "slug"
@@ -232,7 +244,7 @@ async def _mark(db: SupabaseDb, job_id: str, values: dict) -> None:
     await db.update("capture_jobs", {"id": job_id}, {**values, "updated_at": _now()})
 
 
-async def run_capture_job(job_id: str, user_id: str) -> None:
+async def run_capture_job(job_id: str, user_id: str, save_as: str = "auto") -> None:
     """Process one job end to end. Never raises — failures land on the row."""
     db = get_db()
     jobs = await db.select("capture_jobs", {"id": job_id})
@@ -264,7 +276,7 @@ async def run_capture_job(job_id: str, user_id: str) -> None:
     try:
         result = await _ingest(db, job)
         try:
-            article_id = await _reel_article(db, job, result)
+            article_id = await _reel_article(db, job, result, save_as)
         except Exception:  # noqa: BLE001 — sorting never blocks the recipe import
             article_id = None
         if article_id:

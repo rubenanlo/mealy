@@ -10,7 +10,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { DuplicateSheet } from '@/components/duplicate-sheet';
 import { Body, Button, Eyebrow, Field, Muted, Title } from '@/components/ui';
 import { useHousehold } from '@/lib/auth';
-import { createCaptureJob, createMediaCaptureJob } from '@/lib/capture-jobs';
+import {
+  canChooseSaveAs,
+  createCaptureJob,
+  createMediaCaptureJob,
+  type SaveAs,
+} from '@/lib/capture-jobs';
 import { findDuplicate, type DuplicateMatch } from '@/lib/duplicates';
 import { loadDuplicateLibrary } from '@/lib/duplicates-data';
 import { fmt, useI18n } from '@/lib/i18n';
@@ -43,6 +48,8 @@ export default function CaptureScreen() {
     assignWeek?: string;
   }>();
   const [input, setInput] = useState('');
+  // "Save it as" for links; each visit to this screen starts on auto.
+  const [saveAs, setSaveAs] = useState<SaveAs>('auto');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [needsPaste, setNeedsPaste] = useState(false);
@@ -150,7 +157,8 @@ export default function CaptureScreen() {
    * instead of importing. Best effort: if the check fails, import as usual.
    */
   const checkLinkThen = async (proceed: () => void) => {
-    if (detectCaptureKind(input) === 'text') {
+    // An article never collides with a saved recipe, so no duplicate check.
+    if (detectCaptureKind(input) === 'text' || (!assigning && saveAs === 'article')) {
       proceed();
       return;
     }
@@ -201,7 +209,8 @@ export default function CaptureScreen() {
     }
   };
 
-  const queueCapture = () => queue((ctx) => createCaptureJob(input, ctx));
+  const queueCapture = () =>
+    queue((ctx) => createCaptureJob(input, ctx, canChooseSaveAs(input) ? saveAs : 'auto'));
 
   /** Planner flow (fill a specific slot) needs the finished recipe now. */
   const assigning = Boolean(assignWeek || assignDay != null || assignSlot);
@@ -282,6 +291,9 @@ export default function CaptureScreen() {
               onPress={() => void pasteFromClipboard()}
             />
           ) : null}
+          {!assigning && canChooseSaveAs(input) ? (
+            <SaveAsChoice value={saveAs} onChange={setSaveAs} />
+          ) : null}
           {needsPaste ? (
             <Body style={{ color: colors.danger }}>{d.capture.fetchFailed}</Body>
           ) : null}
@@ -348,5 +360,71 @@ export default function CaptureScreen() {
         />
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+/** "Save it as": Let Mealy decide / Recipe / Article (links only). */
+function SaveAsChoice({ value, onChange }: { value: SaveAs; onChange: (v: SaveAs) => void }) {
+  const { colors } = useTheme();
+  const { d } = useI18n();
+  const options: { key: SaveAs; label: string }[] = [
+    { key: 'auto', label: d.capture.saveAsAuto },
+    { key: 'recipe', label: d.capture.saveAsRecipe },
+    { key: 'article', label: d.capture.saveAsArticle },
+  ];
+  const hint =
+    value === 'article'
+      ? d.capture.saveAsHintArticle
+      : value === 'recipe'
+        ? d.capture.saveAsHintRecipe
+        : d.capture.saveAsHintAuto;
+  return (
+    <View style={{ gap: 8 }}>
+      <Eyebrow>{d.capture.saveAsLabel}</Eyebrow>
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel={d.capture.saveAsLabel}
+        style={{
+          flexDirection: 'row',
+          backgroundColor: colors.bgGrouped,
+          borderRadius: radius.card,
+          padding: 3,
+        }}
+      >
+        {options.map((o) => {
+          const on = value === o.key;
+          return (
+            <Pressable
+              key={o.key}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: on }}
+              onPress={() => onChange(o.key)}
+              style={{
+                flex: 1,
+                minHeight: 40,
+                borderRadius: radius.control,
+                backgroundColor: on ? colors.card : 'transparent',
+                alignItems: 'center',
+                justifyContent: 'center',
+                paddingHorizontal: 4,
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={{
+                  color: on ? colors.text : colors.textMuted,
+                  fontSize: fontSize.meta,
+                  fontFamily: on ? fonts.uiSemi : fonts.uiMedium,
+                }}
+              >
+                {o.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      <Muted>{hint}</Muted>
+    </View>
   );
 }
