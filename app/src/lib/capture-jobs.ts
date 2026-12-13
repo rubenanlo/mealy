@@ -1,3 +1,5 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import { supabase } from '@/lib/supabase';
 import { detectCaptureKind, extractCaptureUrl, type MediaAsset } from '@/lib/worker';
 import { workerUrl } from '@/lib/worker-url';
@@ -36,12 +38,62 @@ export function jobPayload(input: string): { kind: CaptureJobKind; input: string
 }
 
 /**
+ * What a shared link should become, picked on the import screen ("Save it
+ * as"). 'auto' lets the worker decide (reels: technique → Kitchen Notes
+ * article, anything else → recipe), exactly as before this choice existed.
+ */
+export type SaveAs = 'auto' | 'recipe' | 'article';
+
+/**
+ * The choice travels with each /jobs/run ping, not on the job row (no
+ * migration). It is remembered on this device per job so a retry or a
+ * stale-job re-ping sends it again; a ping from elsewhere falls back to auto.
+ */
+const SAVE_AS_KEY = 'mealy.captureSaveAs';
+const SAVE_AS_MAX = 50;
+
+async function readSaveAsMap(): Promise<Record<string, SaveAs>> {
+  try {
+    const raw = await AsyncStorage.getItem(SAVE_AS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, SaveAs>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Remember a non-auto choice for a job (newest kept, capped). */
+export async function rememberSaveAs(jobId: string, saveAs: SaveAs): Promise<void> {
+  if (saveAs === 'auto') return;
+  try {
+    const map = await readSaveAsMap();
+    delete map[jobId];
+    const entries = [...Object.entries(map), [jobId, saveAs] as const].slice(-SAVE_AS_MAX);
+    await AsyncStorage.setItem(SAVE_AS_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Best effort: without it a retry simply lets Mealy decide.
+  }
+}
+
+/** The choice stored for a job, or 'auto'. */
+export async function savedSaveAs(jobId: string): Promise<SaveAs> {
+  const value = (await readSaveAsMap())[jobId];
+  return value === 'recipe' || value === 'article' ? value : 'auto';
+}
+
+/** Only links can be saved as an article; text, photos and PDFs stay recipes. */
+export function canChooseSaveAs(input: string): boolean {
+  return input.trim().length > 0 && detectCaptureKind(input) !== 'text';
+}
+
+/**
  * Queue a background capture: insert the job row, then fire-and-forget the
  * worker ping. If the ping fails the job stays pending and a retry re-pings.
  */
 export async function createCaptureJob(
   input: string,
-  ctx: { householdId: string; userId: string }
+  ctx: { householdId: string; userId: string },
+  saveAs: SaveAs = 'auto'
 ): Promise<string> {
   const payload = jobPayload(input);
   const { data, error } = await supabase
@@ -58,7 +110,9 @@ export async function createCaptureJob(
     throw new Error(`Could not queue the import: ${error?.message}`);
   }
   const jobId = data.id as string;
-  void triggerCaptureJob(jobId);
+  const choice = payload.kind === 'text' ? 'auto' : saveAs;
+  await rememberSaveAs(jobId, choice);
+  void triggerCaptureJob(jobId, choice);
   return jobId;
 }
 
@@ -114,17 +168,20 @@ export async function createMediaCaptureJob(
 }
 
 /** Ask the worker to process a job. Safe to call repeatedly. */
-export async function triggerCaptureJob(jobId: string): Promise<boolean> {
+export async function triggerCaptureJob(jobId: string, saveAs?: SaveAs): Promise<boolean> {
   const base = workerUrl();
   if (!base) return false;
   try {
+    const choice = saveAs ?? (await savedSaveAs(jobId));
     const { data } = await supabase.auth.getSession();
     const token = data.session?.access_token;
     if (!token) return false;
     const response = await fetch(`${base}/jobs/run`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ job_id: jobId }),
+      body: JSON.stringify(
+        choice === 'auto' ? { job_id: jobId } : { job_id: jobId, save_as: choice }
+      ),
     });
     return response.ok;
   } catch {

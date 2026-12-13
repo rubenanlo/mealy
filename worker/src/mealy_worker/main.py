@@ -7,6 +7,8 @@ itself. All routes except ``/health`` require a Supabase access token.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import BackgroundTasks, Depends, File, HTTPException, UploadFile
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -102,6 +104,8 @@ class ImageUrlBody(BaseModel):
 
 class JobBody(BaseModel):
     job_id: str
+    # The person's pick on the import screen; old app builds send nothing.
+    save_as: Literal["auto", "recipe", "article"] = "auto"
 
 
 class UnitsBody(BaseModel):
@@ -166,7 +170,7 @@ async def run_job_route(
     The runner itself re-checks that the caller belongs to the job's
     household before doing anything, since the service role bypasses RLS.
     """
-    background.add_task(run_capture_job, body.job_id, claims.get("sub", ""))
+    background.add_task(run_capture_job, body.job_id, claims.get("sub", ""), body.save_as)
     return {"queued": True}
 
 
