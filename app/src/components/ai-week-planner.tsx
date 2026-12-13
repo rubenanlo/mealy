@@ -15,6 +15,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
 import { ChangeMealPanel, PlannerPanel, type PanelIdea, type PanelPick, type PanelRecipe } from '@/components/change-meal-panel';
+import {
+  HealthChips,
+  HealthSheet,
+  LIMIT_BG,
+  LIMIT_FG,
+  LimitFixSheet,
+  UsualSheet,
+  groupName,
+  type HealthSwapView,
+  type LimitChoice,
+} from '@/components/plan-taste-sheets';
 import { initials } from '@/components/person-chip';
 import { Button, CategoryDot, Muted } from '@/components/ui';
 import {
@@ -75,12 +86,28 @@ import { supabase } from '@/lib/supabase';
 import { fonts, fontSize, minTapTarget, radius, screenPadding, useTheme } from '@/lib/theme';
 import { aiAskRecipe, aiChangePlan, type AiChatTurn, type IngredientRow } from '@/lib/worker';
 import { useCanonicalIndex } from '@/lib/use-canonical';
+import { matchCanonical, normalizeRaw } from '@/lib/canonical';
+import { applyLimitSwaps, dishFlags, limitPenalty, parseLimits, type DishFlag, type PersonLimits } from '@/lib/food-limits';
+import {
+  PROCESSED_KIND,
+  PULSES_KIND,
+  dishGroups,
+  healthReport,
+  healthSwaps,
+  type DishGroups,
+  type HealthMeal,
+  type HealthSwap,
+} from '@/lib/healthy-week';
+import { buildHabits, habitBonus, isUsualAt, usualInfo, withPin, withoutPin, type HabitPin, type HabitRow } from '@/lib/plan-habits';
+import { saveCustomVariant, type VariantSourceRecipe } from '@/lib/recipe-variants';
 
 export interface PlannerPerson {
   id: string;
   name: string;
   is_employee: boolean;
   avatar_color?: string | null;
+  /** persons.diet_profile: its `limits` are the person's "Can't eat" list. */
+  diet_profile?: unknown;
 }
 
 export interface PlannerRecipe {
@@ -90,6 +117,9 @@ export interface PlannerRecipe {
   ingredients?: IngredientRow[];
   meal_type?: string | null;
   dish_type?: string | null;
+  /** Set on a recipe version (low-FODMAP / My version): the original's id. */
+  variant_of?: string | null;
+  variant_kind?: 'low_fodmap' | 'custom' | null;
 }
 
 /** What the week screen already computes for "Choose for us": candidates, quotas, history. */
@@ -101,6 +131,14 @@ export interface PlannerContext {
   routine?: PlanRoutine;
   /** Last week's Sunday dinner: Monday's leftovers come from it. */
   prevSundayDinner?: { id: string; recipeId: string | null; customTitle: string | null } | null;
+  /** Past planned recipes with day and meal: what the household usually has (plan-habits). */
+  history?: HabitRow[];
+}
+
+/** A dish just for one person in a meal (the food-limit fix "A different dish for…"). */
+interface ProposedPlate {
+  personId: string;
+  recipeId: string;
 }
 
 type RoutinePart = 'quick' | 'favourites' | 'leftovers' | 'weekend' | `rule:${string}`;
@@ -152,7 +190,14 @@ export function AiWeekPlanner(props: {
   const eaterIds = useMemo(() => eaters.map((p) => p.id), [eaters]);
   const employee = useMemo(() => persons.find((p) => p.is_employee) ?? null, [persons]);
   const child = useMemo(() => findSchoolChild(persons), [persons]);
-  const recipeById = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes]);
+  /** Versions made in this session (food-limit fixes): known before the library reloads. */
+  const [extraRecipes, setExtraRecipes] = useState<PlannerRecipe[]>([]);
+  const recipeById = useMemo(
+    () => new Map([...recipes, ...extraRecipes].map((r) => [r.id, r])),
+    [recipes, extraRecipes]
+  );
+  /** The original a version belongs to (habits and candidates are keyed on originals). */
+  const rootOf = (id: string) => recipeById.get(id)?.variant_of ?? id;
   const totalSteps = employee ? 4 : 3;
 
   const [step, setStep] = useState<Step>(1);
@@ -186,6 +231,16 @@ export function AiWeekPlanner(props: {
   const [chainChoice, setChainChoice] = useState<'new' | 'off'>('new');
   const [usedIdeaIds, setUsedIdeaIds] = useState<Set<string>>(new Set());
   const [laterIdeas, setLaterIdeas] = useState<PlanIdea[] | null>(null);
+  /** Own dishes for people who can't eat a meal (food-limit fix), by cell key. */
+  const [plates, setPlates] = useState<Map<string, ProposedPlate & { personIds: string[] }>>(new Map());
+  /** Flagged meals the family chose to keep as written, by cell key. */
+  const [kept, setKept] = useState<Set<string>>(new Set());
+  const [pins, setPins] = useState<HabitPin[]>([]);
+  const [mutes, setMutes] = useState<HabitPin[]>([]);
+  const [fixFor, setFixFor] = useState<EmptyCell | null>(null);
+  const [fixBusy, setFixBusy] = useState(false);
+  const [usualFor, setUsualFor] = useState<EmptyCell | null>(null);
+  const [healthOpen, setHealthOpen] = useState(false);
   const router = useRouter();
 
   // Fresh start every time the sheet opens.
@@ -211,6 +266,11 @@ export function AiWeekPlanner(props: {
     setChainAsk(null);
     setUsedIdeaIds(new Set());
     setLaterIdeas(null);
+    setPlates(new Map());
+    setKept(new Set());
+    setFixFor(null);
+    setUsualFor(null);
+    setHealthOpen(false);
     let cancelled = false;
     void props.loadContext().then((loaded) => {
       if (cancelled) return;
@@ -219,7 +279,15 @@ export function AiWeekPlanner(props: {
         const q = loaded.quotas.find((x) => x.category === cat);
         return q && q.min > 0 ? q.min : fallback;
       };
-      setCounts({ salad: 2, meat: min('meat', 3), fish: min('fish', 2) });
+      // The healthy-week guide (AESAN): fish at least 3, meat at most 3.
+      const healthy = loaded.routine?.healthyWeek ?? true;
+      setCounts({
+        salad: 2,
+        meat: healthy ? Math.min(3, min('meat', 3)) : min('meat', 3),
+        fish: healthy ? Math.max(3, min('fish', 2)) : min('fish', 2),
+      });
+      setPins(loaded.routine?.habitPins ?? []);
+      setMutes(loaded.routine?.habitMutes ?? []);
     });
     return () => {
       cancelled = true;
@@ -303,13 +371,15 @@ export function AiWeekPlanner(props: {
       })),
     [recipes, index]
   );
-  const favs = useMemo(
-    () =>
-      effective
-        ? favouriteSets(effective, recipeRoutine)
-        : { favouriteIds: new Set<string>(), dayBeforeIds: new Set<string>() },
-    [effective, recipeRoutine]
-  );
+  const favs = useMemo(() => {
+    const sets = effective
+      ? favouriteSets(effective, recipeRoutine)
+      : { favouriteIds: new Set<string>(), dayBeforeIds: new Set<string>() };
+    // Candidates are originals: a favourite My version counts for its original too.
+    const withRoots = (ids: ReadonlySet<string>) => new Set([...ids, ...[...ids].map(rootOf)]);
+    return { favouriteIds: withRoots(sets.favouriteIds), dayBeforeIds: withRoots(sets.dayBeforeIds) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effective, recipeRoutine, recipeById]);
   const scoring = useMemo<RoutineScoring | undefined>(
     () =>
       effective
@@ -324,19 +394,89 @@ export function AiWeekPlanner(props: {
         : undefined,
     [effective, favs, recipeRoutine]
   );
+  // ---- Usual meals, food limits, healthy week ----------------------------------
+  const healthOn = routine?.healthyWeek ?? true;
+  const habits = useMemo(() => buildHabits(ctx?.history ?? [], weekIso), [ctx, weekIso]);
+  const groupsById = useMemo(() => {
+    const out = new Map<string, DishGroups>();
+    for (const r of recipeById.values()) {
+      const lines = (r.ingredients ?? []).map((i) => i.raw || i.name).filter(Boolean);
+      const vegMatch =
+        !!index &&
+        (r.ingredients ?? []).some((i) => matchCanonical(normalizeRaw(i.raw || i.name), index)?.ingredient.category === 'vegetable');
+      out.set(r.id, dishGroups({ title: r.title, category: resolveProteinCategory(r.tags, r.ingredients, index), ingredients: lines, vegMatch }));
+    }
+    return out;
+  }, [recipeById, index]);
+  const peopleLimits = useMemo<PersonLimits[]>(
+    () =>
+      eaters.flatMap((p) => {
+        const profile = p.diet_profile && typeof p.diet_profile === 'object' ? (p.diet_profile as { limits?: unknown }) : {};
+        const limits = parseLimits(profile.limits);
+        return limits.length > 0 ? [{ personId: p.id, name: p.name, limits }] : [];
+      }),
+    [eaters]
+  );
+  /** Limits a dish breaks for the people at that meal (cached per dish and table). */
+  // Rebuilt (emptied) whenever the people's limits or the recipes change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const flagCache = useMemo(() => new Map<string, DishFlag[]>(), [peopleLimits, recipeById]);
+  const flagsAt = (recipeId: string | null, day: number, slot: MealSlot, exclude: readonly string[] = []): DishFlag[] => {
+    if (!recipeId || peopleLimits.length === 0) return [];
+    const out = away.get(cellKey(day, slot));
+    const table = peopleLimits.filter((p) => !out?.has(p.personId) && !exclude.includes(p.personId));
+    if (table.length === 0) return [];
+    const key = `${recipeId}|${table.map((p) => p.personId).join(',')}`;
+    const hit = flagCache.get(key);
+    if (hit) return hit;
+    const flags = dishFlags(table, recipeById.get(recipeId)?.ingredients ?? []);
+    flagCache.set(key, flags);
+    return flags;
+  };
+  /** Flags left on a planned meal once its own-dish plate and "keep" are taken into account. */
+  const openFlags = (meal: ProposedMeal): DishFlag[] => {
+    if (!meal.recipeId || meal.leftover) return [];
+    const key = cellKey(meal.day, meal.slot);
+    if (kept.has(key)) return [];
+    return flagsAt(meal.recipeId, meal.day, meal.slot, plates.get(key)?.personIds ?? []);
+  };
+  const extraBonus = (c: AutoCandidate, cell: EmptyCell): number => {
+    let s = habitBonus(habits, pins, mutes, c.id, cell.day, cell.slot);
+    s += limitPenalty(flagsAt(c.id, cell.day, cell.slot));
+    if (healthOn) {
+      const g = groupsById.get(c.id);
+      if (g?.veg) s += 30;
+      if (g?.meat && g.poultry) s += 20;
+    }
+    return s;
+  };
+  const usualAt = (recipeId: string | null, day: number, slot: MealSlot) =>
+    !!recipeId && isUsualAt(habits, pins, mutes, rootOf(recipeId), day, slot);
+
   const kindsFor = (id: string, salad: boolean) => [
     ...(salad ? ['salad'] : []),
     ...(favs.favouriteIds.has(id) ? [FAVOURITE_KIND] : []),
+    ...(healthOn && groupsById.get(id)?.pulses ? [PULSES_KIND] : []),
+    ...(healthOn && groupsById.get(id)?.processed ? [PROCESSED_KIND] : []),
   ];
 
   const candidates = useMemo<AutoCandidate[]>(
     () =>
-      (ctx?.candidates ?? []).map((c) => {
-        const r = recipeById.get(c.id);
-        return { ...c, kinds: kindsFor(c.id, !!r && isSalad(r)) };
-      }),
+      (ctx?.candidates ?? [])
+        // Versions (My version, low-FODMAP) are offered through their original.
+        .filter((c) => !recipeById.get(c.id)?.variant_of)
+        .map((c) => {
+          const r = recipeById.get(c.id);
+          // Planning its My version counts as planning the dish (rest weeks, "New" tag).
+          const weeks = (ctx?.candidates ?? [])
+            .filter((v) => v.id === c.id || recipeById.get(v.id)?.variant_of === c.id)
+            .map((v) => v.weeksSincePlanned)
+            .filter((w): w is number => w !== null);
+          const weeksSincePlanned = weeks.length > 0 ? Math.min(...weeks) : c.weeksSincePlanned;
+          return { ...c, weeksSincePlanned, kinds: kindsFor(c.id, !!r && isSalad(r)) };
+        }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ctx, recipeById, favs]
+    [ctx, recipeById, favs, groupsById, healthOn]
   );
   const candidateById = useMemo(() => new Map(candidates.map((c) => [c.id, c])), [candidates]);
 
@@ -388,7 +528,9 @@ export function AiWeekPlanner(props: {
   const preferIds = recipeIdeas
     .filter((i) => ideaPicks.has(i.id))
     .map((i) => i.recipe_id)
-    .filter((id): id is string => !!id);
+    .filter((id): id is string => !!id)
+    // Candidates are originals: an idea saved as a My version pulls its original.
+    .map(rootOf);
 
   const proposalInput = (avoidIds: string[] = []): ProposalInput => ({
     cells: openCells,
@@ -396,13 +538,42 @@ export function AiWeekPlanner(props: {
     counts,
     styles,
     away,
-    quotas: ctx?.quotas ?? [],
+    quotas: [
+      ...(ctx?.quotas ?? []),
+      // AESAN: pulses at least 4 a week (a gentle pull, so usual dishes still win), processed meat at most 1.
+      ...(healthOn
+        ? [
+            { category: PULSES_KIND, min: 4, max: null, weight: 350 },
+            { category: PROCESSED_KIND, min: 0, max: 1 },
+          ]
+        : []),
+    ],
     existing: existingPlanned,
     restWeeks: ctx?.restWeeks ?? 3,
     avoidIds,
     preferIds,
     routine: scoring,
+    extraBonus,
   });
+
+  /**
+   * Candidates are originals only, so a proposed dish goes back to the household's
+   * own copy: its My version when it has one (as before, when versions were
+   * candidates of their own), and, when the dish clashes with a food limit, any
+   * version without the problem (e.g. our lactose-free My version).
+   */
+  const withVersions = (list: ProposedMeal[]): ProposedMeal[] =>
+    list.map((m) => {
+      if (!m.recipeId || m.leftover) return m;
+      const rootId = m.recipeId;
+      const versions = [...recipeById.values()].filter((r) => r.variant_of === rootId);
+      if (versions.length === 0) return m;
+      const clean = (id: string) => flagsAt(id, m.day, m.slot).length === 0;
+      const mine = versions.find((r) => r.variant_kind === 'custom');
+      if (clean(rootId)) return mine && clean(mine.id) ? { ...m, recipeId: mine.id } : m;
+      const fix = mine && clean(mine.id) ? mine : versions.find((r) => clean(r.id));
+      return fix ? { ...m, recipeId: fix.id } : m;
+    });
 
   const dayName = (day: number) => d.common.days[day] ?? '';
   const slotName = (slot: MealSlot) => (slot === 'lunch' ? d.common.lunch : d.common.dinner);
@@ -436,7 +607,10 @@ export function AiWeekPlanner(props: {
       return;
     }
     const result = proposeWeek(proposalInput(avoid));
+    result.meals = withVersions(result.meals);
     setMeals(result.meals);
+    setPlates(new Map());
+    setKept(new Set());
     setUnfilled(result.unfilled);
     setChat([]);
     setStep(3);
@@ -450,7 +624,7 @@ export function AiWeekPlanner(props: {
   };
 
   const tryDifferent = () => {
-    makePlan(meals.map((m) => m.recipeId).filter((id): id is string => !!id));
+    makePlan(meals.map((m) => m.recipeId).filter((id): id is string => !!id).map(rootOf));
     setSides(new Map());
   };
 
@@ -477,6 +651,23 @@ export function AiWeekPlanner(props: {
     });
     const ideaId = pick.ideaId;
     if (ideaId) setUsedIdeaIds((prev) => new Set(prev).add(ideaId));
+    clearFix(cellKey(target.day, target.slot));
+  };
+
+  /** A new dish in a meal drops that meal's own-dish plate and "keep" choice. */
+  const clearFix = (key: string) => {
+    setPlates((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    });
+    setKept((prev) => {
+      if (!prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.delete(key);
+      return next;
+    });
   };
 
   const pickMeal = (pick: PanelPick) => {
@@ -637,6 +828,28 @@ export function AiWeekPlanner(props: {
         personIds = (personIds.length > 0 ? personIds : eaterIds).filter((id) => id !== leftoverId);
         if (personIds.length === 0) return [];
       }
+      // Someone has their own dish here (food limit): the main is for the others.
+      const plate = plates.get(key);
+      if (plate) {
+        const home = eaterIds.filter((id) => !away.get(key)?.has(id));
+        personIds = (personIds.length > 0 ? personIds : home).filter((id) => !plate.personIds.includes(id));
+      }
+      const plateRows = plate
+        ? [
+            {
+              ...upsertEntryPayload({
+                mealPlanId: planId,
+                day: meal.day,
+                slot: meal.slot,
+                personIds: plate.personIds,
+                recipeId: plate.recipeId,
+                position: 20,
+              }),
+              auto_picked: true,
+            },
+          ]
+        : [];
+      if (plate && personIds.length === 0) return plateRows;
       const base = { mealPlanId: planId, day: meal.day, slot: meal.slot, personIds };
       const main = {
         ...upsertEntryPayload({
@@ -657,7 +870,7 @@ export function AiWeekPlanner(props: {
         }),
         auto_picked: true,
       }));
-      return [main, ...sideRows];
+      return [main, ...sideRows, ...plateRows];
     });
     let inserted: { id: string; day: number; slot: MealSlot; position: number }[] = [];
     if (payloads.length > 0) {
@@ -847,6 +1060,182 @@ export function AiWeekPlanner(props: {
       setSuggesting(null);
     }
   };
+
+  // ---- Healthy week (AESAN) ----------------------------------------------------
+  const healthMeals: HealthMeal[] = futureDays.flatMap((day) =>
+    SLOTS.flatMap((slot) => {
+      const key = cellKey(day, slot);
+      if (isGoingOut(away.get(key), eaterIds)) return [];
+      const meal = meals.find((m) => m.day === day && m.slot === slot);
+      const locked = entries.filter((e) => e.day === day && e.slot === slot && !e.leftover_of);
+      if (!meal && locked.length === 0) return [];
+      const ids = [
+        ...locked.map((e) => e.recipe_id),
+        meal?.recipeId ?? null,
+        ...(sides.get(key) ?? []).map((x) => x.recipeId),
+        plates.get(key)?.recipeId ?? null,
+      ].filter((id): id is string => !!id);
+      const dishes = ids.map((id) => groupsById.get(id)).filter((g): g is DishGroups => !!g);
+      // Nothing known about a meal typed by hand: don't count it as missing vegetables.
+      if (dishes.length === 0) dishes.push({ fish: false, meat: false, poultry: false, pulses: false, processed: false, veg: true });
+      return [{ day, slot, dishes }];
+    })
+  );
+  const health = healthReport(healthMeals);
+  const swapKey = (x: { day: number; slot: MealSlot }) => cellKey(x.day, x.slot);
+  const healthSwapList = useMemo<HealthSwap[]>(
+    () => {
+      if (!healthOn || step !== 3 || !ctx || meals.length === 0) return [];
+      const cells = meals
+        .filter((m) => m.recipeId && !m.leftover && !plates.has(cellKey(m.day, m.slot)))
+        .map((m) => ({ day: m.day, slot: m.slot, recipeId: m.recipeId as string, usual: usualAt(m.recipeId, m.day, m.slot) }));
+      return healthSwaps(
+        health,
+        cells,
+        (id) => groupsById.get(id) ?? null,
+        (cell, want) =>
+          suggestForCell(proposalInput(), meals, cell, 6).find((id) => {
+            const g = groupsById.get(id);
+            return !!g && want(g) && flagsAt(id, cell.day, cell.slot).every((f) => f.fixable);
+          }) ?? null
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [healthOn, step, ctx, meals, sides, plates, away, pins, mutes, groupsById]
+  );
+  const swapCells = new Set(healthSwapList.map(swapKey));
+  const swapViews: HealthSwapView[] = healthSwapList.map((x) => ({
+    key: swapKey(x),
+    target: x.target,
+    meal: mealName(x.day, x.slot),
+    fromTitle: titleOf(x.fromId, null),
+    toTitle: titleOf(x.toId, null),
+  }));
+  const applyHealthSwap = (key: string) => {
+    const swap = healthSwapList.find((x) => swapKey(x) === key);
+    if (!swap) return;
+    commitPick({ day: swap.day, slot: swap.slot }, { recipeId: swap.toId, customTitle: null });
+    if (healthSwapList.length <= 1) setHealthOpen(false);
+  };
+  const healthOtherOptions = (key: string) => {
+    const swap = healthSwapList.find((x) => swapKey(x) === key);
+    setHealthOpen(false);
+    if (swap) openChange({ day: swap.day, slot: swap.slot });
+  };
+
+  // ---- Food limits: flagged meals and the fix sheet ------------------------------
+  const flagged = meals.filter((m) => openFlags(m).length > 0);
+  const flaggedNames = [...new Set(flagged.flatMap((m) => openFlags(m).map((f) => f.name)))];
+  const fixMeal = fixFor ? meals.find((m) => m.day === fixFor.day && m.slot === fixFor.slot) : undefined;
+  const fixFlags = fixMeal ? flagsAt(fixMeal.recipeId, fixMeal.day, fixMeal.slot) : [];
+  const fixPersonIds = [...new Set(fixFlags.map((f) => f.personId))];
+  const fixPlateId = useMemo(
+    () => {
+      if (!fixFor || !fixMeal || !ctx || fixPersonIds.length === 0) return null;
+      const people = peopleLimits.filter((p) => fixPersonIds.includes(p.personId));
+      const current = plates.get(cellKey(fixFor.day, fixFor.slot))?.recipeId;
+      if (current) return current;
+      return (
+        suggestForCell(proposalInput(), meals, fixFor, 10).find(
+          (id) => dishFlags(people, recipeById.get(id)?.ingredients ?? []).length === 0
+        ) ?? null
+      );
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fixFor, fixMeal?.recipeId, ctx]
+  );
+
+  const makeLimitVersion = async (meal: ProposedMeal): Promise<string> => {
+    const rootId = rootOf(meal.recipeId as string);
+    const cols = 'id, household_id, title, language, servings, prep_minutes, cook_minutes, dish_type, tags, meal_type, cover_image_path, cover_focal, ingredients, steps';
+    const [{ data: original, error }, { data: mine }] = await Promise.all([
+      supabase.from('recipes').select(cols).eq('id', rootId).single(),
+      supabase.from('recipes').select('id, ingredients, steps, variant_note').eq('variant_of', rootId).eq('variant_kind', 'custom').maybeSingle(),
+    ]);
+    if (error || !original) throw new Error(error?.message ?? 'Recipe not found');
+    // Build on the household's My version when there is one, so its own changes stay.
+    const base = (mine ?? original) as { ingredients: IngredientRow[] | null; steps: string[] | null; variant_note?: string | null };
+    const baseIngredients = base.ingredients ?? [];
+    const out = away.get(cellKey(meal.day, meal.slot));
+    const table = peopleLimits.filter((p) => !out?.has(p.personId));
+    const flags = dishFlags(table, baseIngredients);
+    const ingredients = applyLimitSwaps(baseIngredients, flags);
+    const change = flags.flatMap((f) => f.hits.map((h) => `${h.name} → ${h.swap}`)).join(', ');
+    const note = [base.variant_note?.trim(), change].filter(Boolean).join(' · ') || null;
+    const id = await saveCustomVariant({
+      original: original as unknown as VariantSourceRecipe,
+      ingredients,
+      steps: base.steps ?? [],
+      note,
+      userId: (await supabase.auth.getSession()).data.session?.user.id ?? null,
+    });
+    const source = recipeById.get(rootId);
+    setExtraRecipes((prev) => [
+      ...prev.filter((r) => r.id !== id),
+      {
+        id,
+        title: source?.title ?? (original as { title: string }).title,
+        tags: source?.tags ?? [],
+        ingredients,
+        meal_type: source?.meal_type ?? null,
+        dish_type: source?.dish_type ?? null,
+        variant_of: rootId,
+      },
+    ]);
+    return id;
+  };
+
+  const finishFix = async (choice: LimitChoice) => {
+    if (!fixFor || !fixMeal) return;
+    const key = cellKey(fixFor.day, fixFor.slot);
+    if (choice === 'all') {
+      setFixBusy(true);
+      try {
+        const id = await makeLimitVersion(fixMeal);
+        setMeals((prev) => prev.map((m) => (m.day === fixFor.day && m.slot === fixFor.slot ? { ...m, recipeId: id } : m)));
+        clearFix(key);
+      } catch {
+        notify(t.title, d.taste.fixFailed);
+        setFixBusy(false);
+        return;
+      }
+      setFixBusy(false);
+    } else if (choice === 'plate' && fixPlateId) {
+      setPlates((prev) => new Map(prev).set(key, { personId: fixPersonIds[0], personIds: fixPersonIds, recipeId: fixPlateId }));
+      setKept((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    } else if (choice === 'keep') {
+      setKept((prev) => new Set(prev).add(key));
+      setPlates((prev) => {
+        const next = new Map(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+    setFixFor(null);
+  };
+
+  // ---- Usual meals: pin or mute from the "Why Usual" sheet ------------------------
+  const usualMeal = usualFor ? meals.find((m) => m.day === usualFor.day && m.slot === usualFor.slot) : undefined;
+  const saveHabits = (nextPins: HabitPin[], nextMutes: HabitPin[]) => {
+    setPins(nextPins);
+    setMutes(nextMutes);
+    if (!ctx?.routine) return;
+    const next: PlanRoutine = { ...ctx.routine, habitPins: nextPins, habitMutes: nextMutes };
+    setCtx({ ...ctx, routine: next });
+    void supabase
+      .from('households')
+      .update({ plan_routine: next })
+      .eq('id', householdId)
+      .then(({ error }) => {
+        if (error) notify(t.title, rt.saveFailed);
+      });
+  };
+  const usualPin = (): HabitPin | null =>
+    usualFor && usualMeal?.recipeId ? { recipeId: rootOf(usualMeal.recipeId), day: usualFor.day, slot: usualFor.slot } : null;
 
   // ---- Rendering helpers -----------------------------------------------------
   const Bubble = ({ children }: { children: ReactNode }) => (
@@ -1239,6 +1628,9 @@ export function AiWeekPlanner(props: {
   );
 
   const counted = tally(meals, candidateById);
+  const mainMeals = meals.filter((m) => m.recipeId && !m.leftover);
+  const mainCount = mainMeals.length;
+  const usualCount = mainMeals.filter((m) => usualAt(m.recipeId, m.day, m.slot)).length;
   const mealAt = new Map(meals.map((m) => [cellKey(m.day, m.slot), m]));
   const unfilledKeys = new Set(unfilled.map((c) => cellKey(c.day, c.slot)));
   const ideaRecipeIds = new Set(preferIds);
@@ -1308,7 +1700,47 @@ export function AiWeekPlanner(props: {
 
   const step3 = (
     <>
-      <Bubble>{t.planIntro}</Bubble>
+      <Bubble>
+        {t.planIntro}
+        {usualCount > 0 ? `\n${fmt(d.taste.usualIntro, { n: usualCount, total: mainCount })}` : ''}
+      </Bubble>
+      {healthOn && healthMeals.length > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setHealthOpen(true)}
+          style={({ pressed }) => ({ borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 14, gap: 10, backgroundColor: pressed ? colors.cardPressed : colors.bg })}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ color: colors.text, fontFamily: fonts.display, fontSize: fontSize.base }}>
+              {fmt(d.taste.healthTitle, { met: health.met, total: health.lines.length })}
+            </Text>
+            <Text style={{ color: colors.textMuted, fontFamily: fonts.ui, fontSize: fontSize.meta }}>{d.taste.healthGuide} ›</Text>
+          </View>
+          <HealthChips report={health} />
+          {swapViews.length === 1 ? (
+            <Text style={{ color: colors.text, fontFamily: fonts.ui, fontSize: fontSize.meta }}>
+              {fmt(d.taste.swapLineOne, { meal: swapViews[0].meal, dish: swapViews[0].toTitle })}
+            </Text>
+          ) : swapViews.length > 1 ? (
+            <Text style={{ color: colors.text, fontFamily: fonts.ui, fontSize: fontSize.meta }}>{fmt(d.taste.swapLineMany, { n: swapViews.length })}</Text>
+          ) : health.met === health.lines.length ? (
+            <Text style={{ color: colors.text, fontFamily: fonts.ui, fontSize: fontSize.meta }}>{d.taste.allMet}</Text>
+          ) : null}
+        </Pressable>
+      ) : null}
+      {flagged.length > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setFixFor({ day: flagged[0].day, slot: flagged[0].slot })}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 12, backgroundColor: LIMIT_BG, opacity: pressed ? 0.85 : 1 })}
+        >
+          <Ionicons name="warning-outline" size={18} color={LIMIT_FG} />
+          <Text style={{ flex: 1, color: LIMIT_FG, fontFamily: fonts.uiMedium, fontSize: fontSize.meta, lineHeight: 18 }}>
+            {fmt(flagged.length === 1 ? d.taste.limitsBannerOne : d.taste.limitsBannerMany, { n: flagged.length, names: flaggedNames.join(', ') })}
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color={LIMIT_FG} />
+        </Pressable>
+      ) : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         {(
           [
@@ -1369,12 +1801,35 @@ export function AiWeekPlanner(props: {
               }
               const cat = categoryOf(recipeId);
               const editable = locked.length === 0 && !out && !(link && mainEaters.length === 0);
-              const cand = meal?.recipeId ? candidateById.get(meal.recipeId) : undefined;
-              const tags: { label: string; tone: 'fav' | 'prep' | 'weekend' | 'plain' }[] = [];
-              if (meal?.recipeId && cand) {
+              const rootId = meal?.recipeId ? rootOf(meal.recipeId) : null;
+              const cand = rootId ? candidateById.get(rootId) : undefined;
+              const tags: { label: string; tone: 'fav' | 'prep' | 'weekend' | 'plain' | 'usual' | 'limit'; onPress?: () => void }[] = [];
+              if (meal?.recipeId && !meal.leftover && usualAt(meal.recipeId, day, slot))
+                tags.push({ label: d.taste.tagUsual, tone: 'usual', onPress: () => setUsualFor({ day, slot }) });
+              if (meal?.recipeId && !meal.leftover) {
+                const mealFlags = flagsAt(meal.recipeId, day, slot);
+                const plate = plates.get(key);
+                const who = (flags: DishFlag[]) => [...new Set(flags.map((f) => initials(f.name)))].join(', ');
+                const fix = () => setFixFor({ day, slot });
+                if (plate) {
+                  const plateWho = eaters.filter((p) => plate.personIds.includes(p.id)).map((p) => initials(p.name)).join(', ');
+                  tags.push({ label: fmt(d.taste.tagPlate, { who: plateWho, dish: titleOf(plate.recipeId, null) }), tone: 'limit', onPress: fix });
+                } else if (mealFlags.length > 0 && kept.has(key)) {
+                  tags.push({ label: fmt(d.taste.tagLimitKept, { who: who(mealFlags), group: groupName(d.taste, mealFlags[0].group, true) }), tone: 'plain', onPress: fix });
+                } else if (mealFlags.length > 0) {
+                  const items = [...new Set(mealFlags.flatMap((f) => f.hits.map((h) => h.name)))].slice(0, 3).join(', ');
+                  tags.push({ label: `${fmt(d.taste.tagLimit, { who: who(mealFlags), group: groupName(d.taste, mealFlags[0].group, true), items })} ›`, tone: 'limit', onPress: fix });
+                } else if (rootId !== meal.recipeId && flagsAt(rootId, day, slot).length > 0) {
+                  const rootFlags = flagsAt(rootId, day, slot);
+                  tags.push({ label: fmt(d.taste.tagLimitFixed, { who: who(rootFlags) }), tone: 'plain' });
+                }
+              }
+              if (meal?.recipeId && swapCells.has(key))
+                tags.push({ label: d.taste.tagHealthSwap, tone: 'limit', onPress: () => setHealthOpen(true) });
+              if (meal?.recipeId && rootId && cand) {
                 const weekday = day <= 4;
-                if (weekday && favs.favouriteIds.has(meal.recipeId)) tags.push({ label: rt.tagFavourite, tone: 'fav' });
-                if (favs.dayBeforeIds.has(meal.recipeId)) tags.push({ label: rt.tagDayBefore, tone: 'prep' });
+                if (weekday && favs.favouriteIds.has(rootId)) tags.push({ label: rt.tagFavourite, tone: 'fav' });
+                if (favs.dayBeforeIds.has(rootId)) tags.push({ label: rt.tagDayBefore, tone: 'prep' });
                 if (!weekday && slot === 'lunch' && effective?.weekendLunch.on && cand.totalMinutes !== null && cand.totalMinutes >= 45)
                   tags.push({ label: rt.tagWeekend, tone: 'weekend' });
                 if (cand.totalMinutes !== null) tags.push({ label: dur(cand.totalMinutes), tone: 'plain' });
@@ -1406,26 +1861,45 @@ export function AiWeekPlanner(props: {
                   {tags.length > 0 ? (
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, paddingLeft: 76 }}>
                       {tags.map((tag) => (
-                        <View
+                        <Pressable
                           key={tag.label}
+                          disabled={!tag.onPress}
+                          accessibilityRole={tag.onPress ? 'button' : undefined}
+                          onPress={tag.onPress}
+                          hitSlop={10}
                           style={{
                             paddingHorizontal: 7,
                             paddingVertical: 2,
                             borderRadius: 6,
                             backgroundColor:
-                              tag.tone === 'prep' ? colors.saffron : tag.tone === 'weekend' ? colors.accent : colors.bgGrouped,
+                              tag.tone === 'prep'
+                                ? colors.saffron
+                                : tag.tone === 'weekend'
+                                  ? colors.accent
+                                  : tag.tone === 'usual'
+                                    ? colors.text
+                                    : tag.tone === 'limit'
+                                      ? LIMIT_BG
+                                      : colors.bgGrouped,
                           }}
                         >
                           <Text
                             style={{
-                              color: tag.tone === 'prep' || tag.tone === 'weekend' ? colors.bg : tag.tone === 'fav' ? colors.spineVeg : colors.textMuted,
+                              color:
+                                tag.tone === 'prep' || tag.tone === 'weekend' || tag.tone === 'usual'
+                                  ? colors.bg
+                                  : tag.tone === 'limit'
+                                    ? LIMIT_FG
+                                    : tag.tone === 'fav'
+                                      ? colors.spineVeg
+                                      : colors.textMuted,
                               fontFamily: fonts.uiSemi,
                               fontSize: 11,
                             }}
                           >
                             {tag.label}
                           </Text>
-                        </View>
+                        </Pressable>
                       ))}
                     </View>
                   ) : null}
@@ -1773,6 +2247,54 @@ export function AiWeekPlanner(props: {
               );
             })}
           </PlannerPanel>
+        ) : null}
+        {healthOpen && step === 3 ? (
+          <HealthSheet
+            report={health}
+            range={range}
+            swaps={swapViews}
+            noVegMeals={health.noVeg.map((c) => mealName(c.day, c.slot))}
+            onSwap={applyHealthSwap}
+            onOtherOptions={healthOtherOptions}
+            onClose={() => setHealthOpen(false)}
+          />
+        ) : null}
+        {fixFor && fixMeal && fixFlags.length > 0 ? (
+          <LimitFixSheet
+            key={cellKey(fixFor.day, fixFor.slot)}
+            meal={mealName(fixFor.day, fixFor.slot)}
+            title={titleOf(fixMeal.recipeId, fixMeal.customTitle)}
+            flags={fixFlags}
+            plateTitle={fixPlateId ? titleOf(fixPlateId, null) : null}
+            initial={plates.has(cellKey(fixFor.day, fixFor.slot)) ? 'plate' : kept.has(cellKey(fixFor.day, fixFor.slot)) ? 'keep' : 'all'}
+            busy={fixBusy}
+            onDone={(choice) => void finishFix(choice)}
+            onClose={() => setFixFor(null)}
+          />
+        ) : null}
+        {usualFor && usualMeal?.recipeId ? (
+          <UsualSheet
+            dish={titleOf(usualMeal.recipeId, null)}
+            meal={mealName(usualFor.day, usualFor.slot)}
+            info={usualInfo(habits, rootOf(usualMeal.recipeId), usualFor.day, usualFor.slot)}
+            pinned={pins.some((p) => p.recipeId === rootOf(usualMeal.recipeId as string) && p.day === usualFor.day && p.slot === usualFor.slot)}
+            onPin={() => {
+              const pin = usualPin();
+              if (pin) saveHabits(withPin(pins, pin), withoutPin(mutes, pin));
+              setUsualFor(null);
+            }}
+            onUnpin={() => {
+              const pin = usualPin();
+              if (pin) saveHabits(withoutPin(pins, pin), mutes);
+              setUsualFor(null);
+            }}
+            onMute={() => {
+              const pin = usualPin();
+              if (pin) saveHabits(withoutPin(pins, pin), withPin(mutes, pin));
+              setUsualFor(null);
+            }}
+            onClose={() => setUsualFor(null)}
+          />
         ) : null}
       </KeyboardAvoidingView>
     </Modal>

@@ -1,4 +1,5 @@
 import type { MealSlot } from '@/lib/plan';
+import { parsePins, type HabitPin } from '@/lib/plan-habits';
 import { foldForSearch } from '@/lib/search-text';
 
 /**
@@ -57,6 +58,12 @@ export interface PlanRoutine {
   rules: RoutineRule[];
   /** The old free-text household notes became the first rule card. */
   notesImported: boolean;
+  /** Dishes pinned to a day and meal ("Why Usual" › Add to our routine). */
+  habitPins: HabitPin[];
+  /** Day-and-meal pairs where a dish is not a habit ("Not a habit here"). */
+  habitMutes: HabitPin[];
+  /** Aim for Spain's AESAN healthy-week targets (lib/healthy-week). */
+  healthyWeek: boolean;
 }
 
 export const SALAD_MATCH = ':salad';
@@ -72,6 +79,9 @@ export const DEFAULT_ROUTINE: PlanRoutine = {
   weekendLunch: { on: true, maxMinutes: 150 },
   rules: [],
   notesImported: false,
+  habitPins: [],
+  habitMutes: [],
+  healthyWeek: true,
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -138,6 +148,9 @@ export function parseRoutine(raw: unknown): PlanRoutine {
     },
     rules,
     notesImported: bool(r.notesImported, false),
+    habitPins: parsePins(r.habitPins),
+    habitMutes: parsePins(r.habitMutes),
+    healthyWeek: bool(r.healthyWeek, DEFAULT_ROUTINE.healthyWeek),
   };
 }
 

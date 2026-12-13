@@ -1,3 +1,4 @@
+import { parseLimits, type FoodLimit } from '@/lib/food-limits';
 import type { QuotaTarget } from '@/lib/quotas';
 
 /** Typed view over persons.diet_profile (spec §2 DietProfile). */
@@ -17,6 +18,8 @@ export interface DietProfile {
   };
   allergens: string[];
   dislikes: string[];
+  /** "Can't eat" limits the AI planner respects (lib/food-limits). */
+  limits: FoodLimit[];
   cuisines: { preferred: string[] };
   dietLayers: string[];
   maxCookMinutesWeeknight: number | null;
@@ -80,6 +83,7 @@ export function normalizeDietProfile(raw: unknown): DietProfile {
     proteinQuotas: { period: 'week', targets },
     allergens: stringArray(obj.allergens),
     dislikes: stringArray(obj.dislikes),
+    limits: parseLimits(obj.limits),
     cuisines: { preferred: stringArray(obj.cuisines?.preferred) },
     dietLayers: stringArray(obj.dietLayers),
     maxCookMinutesWeeknight:

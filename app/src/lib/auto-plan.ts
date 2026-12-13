@@ -54,6 +54,8 @@ export interface QuotaConstraint {
   category: string;
   min: number;
   max: number | null;
+  /** Score for a dish that fills this minimum (default 1000: minimums dominate). */
+  weight?: number;
 }
 
 /** A meal already on the grid — anchors spacing and quota counting. */
@@ -123,11 +125,13 @@ export function autoFillWeek(
       const quota = quotas.find((q) => q.category === core);
       return quota?.max != null && (counts[core] ?? 0) >= quota.max;
     });
-  const inDeficit = (item: AutoCandidate) =>
-    cores(item).some((core) => {
+  /** Bonus for filling a weekly minimum still short (the largest weight that applies). */
+  const deficitBonus = (item: AutoCandidate) =>
+    cores(item).reduce((best, core) => {
       const quota = quotas.find((q) => q.category === core);
-      return quota !== undefined && (counts[core] ?? 0) < quota.min;
-    });
+      if (quota === undefined || (counts[core] ?? 0) >= quota.min) return best;
+      return Math.max(best, quota.weight ?? 1000);
+    }, 0);
 
   /** Slot indexes occupied per core protein — manual meals count from the start. */
   const occupied = new Map<string, number[]>();
@@ -154,7 +158,7 @@ export function autoFillWeek(
     // 6. The week's ideas outrank everything but an in-week repeat.
     if (prefer.has(c.id)) s += 1500;
     // 1. Fill weekly minimums before anything else.
-    if (inDeficit(c)) s += 1000;
+    s += deficitBonus(c);
     // 2. Protein spacing: adjacency is near-forbidden, same/next day is
     //    strongly discouraged, farther apart scores higher.
     const dist = distanceToSame(c, slotIndex(cell.day, cell.slot));

@@ -130,6 +130,11 @@ export interface ProposalInput {
   lowFodmapOnly?: boolean;
   /** The household's weekly routine (migration 0039), already resolved to recipe ids. */
   routine?: RoutineScoring;
+  /**
+   * Extra per-cell score: usual dishes (plan-habits), food limits of the
+   * people at the table (food-limits), vegetables (healthy-week).
+   */
+  extraBonus?: (candidate: AutoCandidate, cell: EmptyCell) => number;
 }
 
 /** What the routine means for scoring, computed once per planner session. */
@@ -194,6 +199,7 @@ function cellBonus(input: ProposalInput) {
       s += away && away.size > 0 ? 400 : -900;
     }
     if (input.routine) s += routineBonus(input.routine, input.away, c, cell);
+    if (input.extraBonus) s += input.extraBonus(c, cell);
     return s;
   };
 }

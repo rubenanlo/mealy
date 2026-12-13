@@ -148,6 +148,8 @@ interface RecipeLite {
   fodmap_override?: 'low' | 'moderate' | 'high' | null;
   meal_type?: 'main' | 'breakfast' | 'dessert' | 'side' | null;
   dish_type?: string | null;
+  variant_of?: string | null;
+  variant_kind?: 'low_fodmap' | 'custom' | null;
 }
 
 interface MealPlanRow {
@@ -1146,6 +1148,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
       restWeeks: hh?.suggested_rest_weeks ?? 3,
       routine: parseRoutine(hh?.plan_routine),
       prevSundayDinner,
+      history: historyQuery.data ?? [],
     };
   };
 
