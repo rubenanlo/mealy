@@ -138,6 +138,7 @@ async def ingest_social(url: str) -> IngestResult:
         )
 
     caption = info.get("description") or ""
+    author = info.get("uploader") or info.get("channel") or info.get("uploader_id")
     thumbnail = info.get("thumbnail")
     image_urls = [thumbnail] if thumbnail else []
 
@@ -149,6 +150,7 @@ async def ingest_social(url: str) -> IngestResult:
             canonical=canonical,
             needs_review=canonical.confidence < 0.6,
             image_urls=image_urls,
+            author=author,
         )
 
     # caption alone is not enough — go after audio + on-screen text
@@ -186,7 +188,9 @@ async def ingest_social(url: str) -> IngestResult:
     )
 
     if not any([caption, transcript, overlay_text]):
-        return IngestResult(verbatim=verbatim, canonical=None, needs_review=True, image_urls=image_urls)
+        return IngestResult(
+            verbatim=verbatim, canonical=None, needs_review=True, image_urls=image_urls, author=author
+        )
 
     canonical = await structure_text(verbatim)
     needs_review = capture_failed or canonical.confidence < 0.6
@@ -195,4 +199,5 @@ async def ingest_social(url: str) -> IngestResult:
         canonical=canonical,
         needs_review=needs_review,
         image_urls=image_urls,
+        author=author,
     )

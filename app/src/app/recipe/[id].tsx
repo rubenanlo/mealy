@@ -137,6 +137,8 @@ import {
   type Verbatim,
 } from '@/lib/worker';
 import { BottomSheetModal } from '@/components/bottom-sheet-modal';
+import { StepTechniques } from '@/components/kitchen-notes';
+import { techniquesByStep, useArticles, useTechniqueLinks, type Article } from '@/lib/articles';
 
 interface RecipeDetail {
   id: string;
@@ -470,6 +472,9 @@ export default function RecipeSheetScreen() {
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
   const { householdId } = useHousehold();
+  // Kitchen Notes: technique guides linked to this recipe's steps (0045).
+  const articlesQuery = useArticles(householdId);
+  const techniqueLinksQuery = useTechniqueLinks(householdId);
   const { session } = useAuth();
   const userId = session?.user.id ?? '';
   const canonicalIndex = useCanonicalIndex();
@@ -1578,6 +1583,16 @@ export default function RecipeSheetScreen() {
   const showPinnedBar = pinnedVisible;
   // Which ingredients each step names (display language, display amounts).
   const stepMap = mapStepIngredients(displaySteps, viewIngredients);
+  // Technique chips per step: this recipe's own tags, else its original's
+  // (a My version not tagged yet shares the original's steps).
+  const stepTechniques = (() => {
+    const articles = articlesQuery.data ?? [];
+    const links = techniqueLinksQuery.data ?? [];
+    if (articles.length === 0 || links.length === 0) return new Map<number, Article[]>();
+    const own = techniquesByStep([recipe.id], articles, links);
+    return own.size > 0 || !recipe.variant_of ? own : techniquesByStep([recipe.variant_of], articles, links);
+  })();
+  const openArticle = (articleId: string) => router.push(`/article/${articleId}`);
   const canCook = !isNew && !assignTarget && displaySteps.length > 0;
   const actionBottom = (Platform.OS === 'ios' ? insets.bottom : insets.bottom) + 16;
   // While a list is in edit mode the floating action covers the editor's own
@@ -2260,6 +2275,10 @@ export default function RecipeSheetScreen() {
                         ingredients={viewIngredients}
                         onPress={setChipIdx}
                       />
+                      <StepTechniques
+                        articles={stepTechniques.get(i) ?? []}
+                        onOpen={(article) => openArticle(article.id)}
+                      />
                     </Pressable>
                   );
                 })}
@@ -2435,6 +2454,7 @@ export default function RecipeSheetScreen() {
         onToggleIngredient={progress.toggleIngredient}
         onReachStep={progress.reachStep}
         onFinish={() => progress.reachStep(displaySteps.length)}
+        techniques={stepTechniques}
       />
 
       {recipe.servings ? (

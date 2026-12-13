@@ -35,7 +35,10 @@ class SupabaseDb:
         }
 
     async def select(self, table: str, match: dict, columns: str = "*") -> list[dict]:
-        params = {"select": columns, **{k: f"eq.{v}" for k, v in match.items()}}
+        params = {
+            "select": columns,
+            **{k: "is.null" if v is None else f"eq.{v}" for k, v in match.items()},
+        }
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             response = await client.get(
                 f"{self._rest}/{table}", params=params, headers=self._headers

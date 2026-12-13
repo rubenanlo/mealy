@@ -16,6 +16,7 @@ import { groceries } from '@/lib/i18n/groceries';
 import { library } from '@/lib/i18n/library';
 import { mealPrefs } from '@/lib/i18n/mealPrefs';
 import { myFodmap } from '@/lib/i18n/myFodmap';
+import { notes } from '@/lib/i18n/notes';
 import { onboarding } from '@/lib/i18n/onboarding';
 import { person } from '@/lib/i18n/person';
 import { plan } from '@/lib/i18n/plan';
@@ -69,6 +70,7 @@ export const dictionaries = {
     taste: taste.en,
     planHome: planHome.en,
     planImport: planImport.en,
+    notes: notes.en,
   },
   es: {
     common: common.es,
@@ -96,6 +98,7 @@ export const dictionaries = {
     taste: taste.es,
     planHome: planHome.es,
     planImport: planImport.es,
+    notes: notes.es,
   },
   fr: {
     common: common.fr,
@@ -123,6 +126,7 @@ export const dictionaries = {
     taste: taste.fr,
     planHome: planHome.fr,
     planImport: planImport.fr,
+    notes: notes.fr,
   },
   it: {
     common: common.it,
@@ -150,6 +154,7 @@ export const dictionaries = {
     taste: taste.it,
     planHome: planHome.it,
     planImport: planImport.it,
+    notes: notes.it,
   },
 } as const;
 

@@ -4,7 +4,9 @@ import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CookTechniquePeek } from '@/components/kitchen-notes';
 import { StepText, TimerTray, stepTimerChips, useStartTimer } from '@/components/timers';
+import type { Article } from '@/lib/articles';
 import { Button, Hairline } from '@/components/ui';
 import { fmt, useI18n } from '@/lib/i18n';
 import { amountLabel, type StepIngredientMap } from '@/lib/step-ingredients';
@@ -34,6 +36,7 @@ export function CookMode({
   onToggleIngredient,
   onReachStep,
   onFinish,
+  techniques,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -51,6 +54,8 @@ export function CookMode({
   onReachStep: (i: number) => void;
   /** Done cooking: every step counts as done. */
   onFinish: () => void;
+  /** Kitchen Notes guides per step index; the first one shows as a how-to line. */
+  techniques?: Map<number, Article[]>;
 }) {
   const { colors, dark } = useTheme();
   const { d } = useI18n();
@@ -201,6 +206,9 @@ export function CookMode({
                 </Pressable>
               ))}
             </View>
+          ) : null}
+          {techniques?.get(index)?.[0] ? (
+            <CookTechniquePeek key={`${index}-${techniques.get(index)![0].id}`} article={techniques.get(index)![0]} />
           ) : null}
           <View style={{ flexDirection: 'row', gap: 10 }}>
             <Button

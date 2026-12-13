@@ -65,6 +65,7 @@ function RootStack() {
         <Stack.Screen name="settings" />
         <Stack.Screen name="folder/[id]" />
         <Stack.Screen name="recently-viewed" />
+        <Stack.Screen name="articles" />
         <Stack.Screen name="capture" options={{ presentation: 'modal' }} />
         {/* v3.2 bottom-sheet recipe page. iOS: native pageSheet (peek +
             rounded top + swipe-down). Android/web: transparent modal — the
@@ -76,6 +77,16 @@ function RootStack() {
             Platform.OS === 'ios'
               ? { presentation: 'modal' }
               : { presentation: 'transparentModal', animation: 'none' }
+          }
+        />
+        {/* Kitchen Notes article: presented like the recipe page so it can
+            open from the recipe modal (step chips) and from Home. */}
+        <Stack.Screen
+          name="article/[id]"
+          options={
+            Platform.OS === 'ios'
+              ? { presentation: 'modal' }
+              : { presentation: 'card' }
           }
         />
       </Stack.Protected>

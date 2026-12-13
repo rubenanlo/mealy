@@ -38,6 +38,7 @@ from .images import fetch_validated_image
 from .ingest.media import ingest_images, ingest_pdf
 from .ingest.social import ingest_social
 from .ingest.url import ingest_url
+from .articles import run_sync
 from .jobs import run_capture_job
 from .matching import IngredientMatch, match_ingredients
 from .plan_import import (
@@ -166,6 +167,20 @@ async def run_job_route(
     household before doing anything, since the service role bypasses RLS.
     """
     background.add_task(run_capture_job, body.job_id, claims.get("sub", ""))
+    return {"queued": True}
+
+
+class ArticlesSyncBody(BaseModel):
+    household_id: str
+
+
+@app.post("/articles/sync", status_code=202)
+async def articles_sync_route(
+    body: ArticlesSyncBody, background: BackgroundTasks, claims: dict = Depends(verify_token)
+) -> dict:
+    """Kitchen Notes: write missing guides and tag untagged recipes, in the
+    background. Membership is checked inside the task (service role)."""
+    background.add_task(run_sync, body.household_id, claims.get("sub", ""))
     return {"queued": True}
 
 

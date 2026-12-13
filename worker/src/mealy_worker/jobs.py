@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from . import articles
 from .db import SupabaseDb
 from .duplicates import find_duplicate
 from .ingest.media import ingest_images, ingest_pdf
@@ -192,6 +193,41 @@ async def _store_translations(db: SupabaseDb, recipe_id: str, recipe: dict) -> N
         await db.update("recipes", {"id": recipe_id}, {"language": reply.source_language})
 
 
+async def _reel_article(db: SupabaseDb, job: dict, result: IngestResult) -> str | None:
+    """When a shared reel teaches a technique rather than a full recipe,
+    write it up as a Kitchen Notes article and return its id; else None
+    (the job carries on as a recipe import, exactly as before)."""
+    if job["kind"] != "social" or not articles.has_video_words(result.verbatim):
+        return None
+    if articles.looks_like_full_recipe(result.canonical):
+        return None  # a real recipe stays a recipe import, as before
+    if await articles.classify_reel(result.verbatim) != "technique":
+        return None
+    written = await articles.write_reel_article(result.verbatim)
+    guides = await db.select(
+        "articles", {"household_id": job["household_id"], "kind": "technique"}, "slug"
+    )
+    row = articles.reel_article_row(
+        household_id=job["household_id"],
+        created_by=job["created_by"],
+        job_id=job["id"],
+        url=job["input"],
+        author=result.author,
+        verbatim=result.verbatim,
+        written=written,
+        known_slugs={g["slug"] for g in guides},
+    )
+    inserted = await db.insert("articles", row, returning=True)
+    return inserted[0]["id"]
+
+
+async def _tag_recipe(db: SupabaseDb, household_id: str, recipe_id: str, recipe: dict) -> None:
+    """Best effort: link the new recipe's steps to existing technique guides."""
+    await articles.tag_one_recipe(
+        db, household_id, recipe_id, {"title": recipe["title"], "steps": recipe["steps"]}
+    )
+
+
 async def _mark(db: SupabaseDb, job_id: str, values: dict) -> None:
     await db.update("capture_jobs", {"id": job_id}, {**values, "updated_at": _now()})
 
@@ -227,6 +263,13 @@ async def run_capture_job(job_id: str, user_id: str) -> None:
         return
     try:
         result = await _ingest(db, job)
+        try:
+            article_id = await _reel_article(db, job, result)
+        except Exception:  # noqa: BLE001 — sorting never blocks the recipe import
+            article_id = None
+        if article_id:
+            await _mark(db, job_id, {"status": "done", "article_id": article_id})
+            return
         if result.canonical is None:
             await _mark(db, job_id, {"status": "failed", "error": ERROR_NO_RECIPE})
             return
@@ -254,6 +297,10 @@ async def run_capture_job(job_id: str, user_id: str) -> None:
         try:
             await _store_translations(db, recipe_id, {**recipe, "ingredients": result.canonical.ingredients})
         except Exception:  # noqa: BLE001 — translations never fail the capture
+            pass
+        try:
+            await _tag_recipe(db, job["household_id"], recipe_id, recipe)
+        except Exception:  # noqa: BLE001 — tagging never fails the capture
             pass
     except Exception as exc:  # noqa: BLE001 — surface anything on the job row
         await _mark(db, job_id, {"status": "failed", "error": str(exc)[:500]})
