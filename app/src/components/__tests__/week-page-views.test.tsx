@@ -114,10 +114,17 @@ describe('WeekPage views and select mode', () => {
     expect(page.getByText('Lentejas')).toBeTruthy();
     // Week-only parts step aside: no progress line or bottom bar.
     expect(page.queryByText('2 of 14')).toBeNull();
-    fireEvent.press(page.getByLabelText('Next day'));
+    // The top bar turns into day chips with each day's meal count.
+    await waitFor(() => expect(page.getByLabelText(/^Today, /)).toBeTruthy());
+    expect(page.queryByLabelText('Next day')).toBeNull();
+    fireEvent.press(page.getByText('Tomorrow'));
+    expect(page.getByText('TOMORROW')).toBeTruthy();
     expect(page.getByText('Salmón al horno')).toBeTruthy();
 
     fireEvent.press(page.getByLabelText('Show the plan by Month'));
+    // Month chips: last, this and next month.
+    expect(page.getByText('This month')).toBeTruthy();
+    expect(page.getByText('Next month')).toBeTruthy();
     expect(page.getByText('Top bar = lunch, bottom = dinner. Tap a day to open it.')).toBeTruthy();
     // Tapping a day opens it in the Day view.
     await waitFor(() => expect(page.getByText('17')).toBeTruthy());

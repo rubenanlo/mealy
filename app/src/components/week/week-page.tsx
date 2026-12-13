@@ -15,13 +15,15 @@ import { AiWeekPlanner, type PlannerContext } from '@/components/ai-week-planner
 import { ChangeMealPanel, PlannerPanel, type PanelIdea, type PanelPick, type PanelRecipe } from '@/components/change-meal-panel';
 import { IdeaSheet } from '@/components/idea-sheet';
 import { PersonChip } from '@/components/person-chip';
-import { Button, Eyebrow, Loading, Muted } from '@/components/ui';
-import { useWeekSummaries } from '@/components/week-chips';
+import { Button, Eyebrow, Muted } from '@/components/ui';
+import { useWeekSummaryState } from '@/components/week-chips';
 import { AddMealSheet, type AddPick, type AddRecipe, type MenuChoice } from '@/components/week/add-meal-sheet';
 import { DayRows, type DayRowsPick } from '@/components/week/day-rows';
 import { DayView } from '@/components/week/day-view';
 import { SaveMenuSheet, UseMenuSheet, type MenuSlotView } from '@/components/week/menu-sheets';
 import { MonthView } from '@/components/week/month-view';
+import { MotionPane, PeriodBar, ViewSwitch, usePeriodCounts, type Motion, type PeriodChip } from '@/components/week/period-bar';
+import { ChipsSkeleton, WeekSkeleton } from '@/components/week/week-skeleton';
 import { SlotPickerSheet, type PickerCell } from '@/components/week/slot-picker-sheet';
 import { PersonDayRows } from '@/components/week/person-day-rows';
 import { HomeSheet, type AwayChange } from '@/components/week/home-sheet';
@@ -60,6 +62,16 @@ import {
 } from '@/lib/plan';
 import { copyEntriesToWeek, weekEntryCount } from '@/lib/plan-copy';
 import { ideaPayload, isPastDay, type PlanIdea } from '@/lib/plan-ideas';
+import {
+  dayChips,
+  monthChips,
+  monthKey,
+  olderMonths,
+  relativeDay,
+  weeksForDays,
+  weeksForMonths,
+  type MonthRef,
+} from '@/lib/period-chips';
 import { quotaProgress } from '@/lib/quotas';
 import { supabase } from '@/lib/supabase';
 import {
@@ -206,6 +218,8 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   /** Future weeks that already hold meals or ideas (extra chips). */
   const [laterWeeks, setLaterWeeks] = useState<string[]>([]);
   const [olderWeeks, setOlderWeeks] = useState<string[]>([]);
+  /** The past/later weeks lists are in (so "Older" won't pop in late). */
+  const [weeksListed, setWeeksListed] = useState(false);
   const [summaryKey, setSummaryKey] = useState(0);
   const [busy, setBusy] = useState(false);
 
@@ -301,6 +315,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
           ]),
         ]);
         setOlderWeeks(planWeeks.filter((w) => w < addWeeks(currentWeek, -1)).sort().reverse());
+        setWeeksListed(true);
         await loadWeek(weekIso);
         const saved = await loadMenus(householdId);
         if (!cancelled) setMenus(saved);
@@ -340,7 +355,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
 
   // ---------- chips ----------
   const chips = useMemo(() => chipWeeks(currentWeek, laterWeeks), [currentWeek, laterWeeks]);
-  const summaries = useWeekSummaries(householdId, chips, true, summaryKey);
+  const { summaries, ready: summariesReady } = useWeekSummaryState(householdId, chips, true, summaryKey);
   const shortDate = (week: string) =>
     dayDate(week, 0).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
   const chipLabel = (week: string) =>
@@ -1503,30 +1518,26 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
     if (next === 'day' && view !== 'day') setDayIndex(weekIso === currentWeek ? (new Date().getDay() + 6) % 7 : 0);
     setView(next);
   };
-  const stepDay = (delta: number) => {
-    const next = dayIndex + delta;
-    if (next < 0) {
-      setWeekIso(addWeeks(weekIso, -1));
-      setDayIndex(6);
-    } else if (next > 6) {
-      setWeekIso(addWeeks(weekIso, 1));
-      setDayIndex(0);
-    } else setDayIndex(next);
-  };
-  const stepMonth = (delta: number) =>
-    setMonthCursor(({ year, month }) => {
-      const date = new Date(year, month + delta, 1);
-      return { year: date.getFullYear(), month: date.getMonth() };
-    });
   const shownDay = dayDate(weekIso, dayIndex);
-  const shownDayIsToday = shownDay.toDateString() === new Date().toDateString();
+  const todayKey = new Date().toDateString();
+  const thisMonth: MonthRef = { year: new Date().getFullYear(), month: new Date().getMonth() };
+  const monthOffset = (m: MonthRef) => (m.year - thisMonth.year) * 12 + (m.month - thisMonth.month);
+  const monthLabel = (m: MonthRef) => {
+    const offset = monthOffset(m);
+    if (offset === -1) return t.lastMonth;
+    if (offset === 0) return t.thisMonth;
+    if (offset === 1) return t.nextMonthChip;
+    return null;
+  };
+  const dayLabel = (date: Date) => {
+    const rel = relativeDay(date, new Date());
+    return rel === 'yesterday' ? t.yesterday : rel === 'today' ? d.plan.today : rel === 'tomorrow' ? t.tomorrow : null;
+  };
   const headerEyebrow =
     view === 'day'
-      ? shownDayIsToday
-        ? d.plan.today
-        : shownDay.toLocaleDateString(locale, { weekday: 'long' })
+      ? (dayLabel(shownDay) ?? shownDay.toLocaleDateString(locale, { weekday: 'long' }))
       : view === 'month'
-        ? t.viewMonth
+        ? (monthLabel(monthCursor) ?? t.viewMonth)
         : weekEyebrow;
   const headerTitle =
     view === 'day'
@@ -1534,6 +1545,101 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
       : view === 'month'
         ? new Date(monthCursor.year, monthCursor.month, 1).toLocaleDateString(locale, { month: 'long', year: 'numeric' })
         : weekRange;
+
+  // Top bar for Day and Month: the week chips' look, one chip per day or month.
+  const countSub = (n: number | undefined, ready: boolean) =>
+    !ready ? ' ' : !n ? t.chipEmpty : n === 1 ? t.chipMealOne : fmt(t.chipMeals, { n });
+  const dayChipList = useMemo(
+    () => dayChips(new Date(), weekIso, dayIndex),
+    // `todayKey` rolls the window over at midnight.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [weekIso, dayIndex, todayKey]
+  );
+  const monthChipList = useMemo(
+    () => monthChips(thisMonth, monthCursor),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [monthCursor, thisMonth.year, thisMonth.month]
+  );
+  const countWeeks = useMemo(
+    () => (view === 'day' ? weeksForDays(dayChipList) : view === 'month' ? weeksForMonths(monthChipList) : []),
+    [view, dayChipList, monthChipList]
+  );
+  const periodCounts = usePeriodCounts(householdId, countWeeks, view !== 'week', summaryKey);
+  const barChips: PeriodChip[] =
+    view === 'day'
+      ? dayChipList.map((c) => ({
+          key: `${c.week}:${c.day}`,
+          label: dayLabel(c.date) ?? `${c.date.toLocaleDateString(locale, { weekday: 'short' })} ${c.date.getDate()}`,
+          sub: countSub(periodCounts.byDay.get(`${c.week}:${c.day}`), periodCounts.ready),
+          selected: c.week === weekIso && c.day === dayIndex,
+          onPress: () => {
+            setWeekIso(c.week);
+            setDayIndex(c.day);
+          },
+        }))
+      : view === 'month'
+        ? monthChipList.map((m) => ({
+            key: monthKey(m),
+            label: monthLabel(m) ?? new Date(m.year, m.month, 1).toLocaleDateString(locale, { month: 'short', year: 'numeric' }),
+            sub: countSub(periodCounts.byMonth.get(monthKey(m)), periodCounts.ready),
+            selected: monthKey(m) === monthKey(monthCursor),
+            onPress: () => setMonthCursor(m),
+          }))
+        : [...(chips.includes(weekIso) ? chips : [...chips, weekIso].sort())].map((week) => ({
+            key: week,
+            label: chipLabel(week),
+            sub: chipSub(week),
+            selected: week === weekIso,
+            onPress: () => setWeekIso(week),
+          }));
+  const olderMonthList = olderMonths(olderWeeks, thisMonth);
+  const openOlderMonths = () =>
+    pickOption({
+      title: t.olderMonthsTitle,
+      cancelLabel: d.common.cancel,
+      options: olderMonthList.slice(0, 12).map((m) => ({
+        label: new Date(m.year, m.month, 1).toLocaleDateString(locale, { month: 'long', year: 'numeric' }),
+        onPress: () => setMonthCursor(m),
+      })),
+    });
+  const barLead =
+    view === 'week' && olderWeeks.length > 0 ? (
+      <Pill label={t.older} onPress={openOlder} />
+    ) : view === 'month' && olderMonthList.length > 0 ? (
+      <Pill label={t.older} onPress={openOlderMonths} />
+    ) : null;
+
+  // Motion: Day zooms in from Week, Month zooms out; a new day, week or
+  // month slides in from the side it comes from.
+  const periodOrder =
+    view === 'day' ? shownDay.getTime() : view === 'week' ? dayDate(weekIso, 0).getTime() : monthCursor.year * 12 + monthCursor.month;
+  const paneKey = `${view}|${periodOrder}`;
+  const [pane, setPane] = useState<{ key: string; view: typeof view; order: number; motion: Motion }>(() => ({
+    key: paneKey,
+    view,
+    order: periodOrder,
+    motion: 'none',
+  }));
+  if (pane.key !== paneKey) {
+    const rank = { day: 0, week: 1, month: 2 } as const;
+    setPane({
+      key: paneKey,
+      view,
+      order: periodOrder,
+      motion:
+        view !== pane.view
+          ? rank[view] < rank[pane.view]
+            ? 'zoomIn'
+            : 'zoomOut'
+          : periodOrder > pane.order
+            ? 'next'
+            : 'prev',
+    });
+  }
+  // Hold the page back until everything that changes its layout is in
+  // (week, chip counts, Older, people, recipes), then fade it in once.
+  const [pageShown, setPageShown] = useState(false);
+  if (!pageShown && loaded && summariesReady && weeksListed) setPageShown(true);
 
   // ---------- derived UI bits ----------
   const addTitle = (() => {
@@ -1706,28 +1812,6 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               {headerTitle}
             </Text>
           </View>
-          {view !== 'week'
-            ? ([-1, 1] as const).map((delta) => (
-                <Pressable
-                  key={delta}
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    view === 'day' ? (delta < 0 ? t.prevDay : t.nextDay) : delta < 0 ? t.prevMonth : t.nextMonth
-                  }
-                  onPress={() => (view === 'day' ? stepDay(delta) : stepMonth(delta))}
-                  style={({ pressed }) => ({
-                    width: minTapTarget,
-                    height: minTapTarget,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    borderRadius: minTapTarget / 2,
-                    backgroundColor: pressed ? colors.cardPressed : 'transparent',
-                  })}
-                >
-                  <Ionicons name={delta < 0 ? 'chevron-back' : 'chevron-forward'} size={20} color={colors.text} />
-                </Pressable>
-              ))
-            : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t.weekMoreA11y}
@@ -1745,93 +1829,25 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
           </Pressable>
         </View>
 
-        {/* Week chips */}
-        {view === 'week' ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ marginHorizontal: -screenPadding }}
-          contentContainerStyle={{ gap: 8, paddingHorizontal: screenPadding }}
-        >
-          {olderWeeks.length > 0 ? (
-            <Pill label={t.older} onPress={openOlder} />
-          ) : null}
-          {[...(chips.includes(weekIso) ? chips : [...chips, weekIso].sort())].map((week) => {
-            const selected = week === weekIso;
-            const label = chipLabel(week);
-            const sub = chipSub(week);
-            return (
-              <Pressable
-                key={week}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                accessibilityLabel={fmt(d.components.weekChipA11y, { label, sub })}
-                onPress={() => setWeekIso(week)}
-                style={({ pressed }) => ({
-                  minWidth: 92,
-                  minHeight: 50,
-                  paddingHorizontal: 12,
-                  borderRadius: 12,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 1,
-                  backgroundColor: selected ? colors.text : pressed ? colors.cardPressed : 'transparent',
-                  borderWidth: selected ? 0 : 1,
-                  borderColor: colors.border,
-                })}
-              >
-                <Text style={{ color: selected ? colors.bg : colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.meta }}>
-                  {label}
-                </Text>
-                <Text
-                  style={{
-                    color: selected ? colors.bg : colors.textMuted,
-                    opacity: selected ? 0.8 : 1,
-                    fontFamily: fonts.ui,
-                    fontSize: fontSize.eyebrow,
-                  }}
-                >
-                  {sub}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-        ) : null}
+        {/* Period chips: weeks, days or months, by view */}
+        {pageShown ? (
+          <MotionPane key={view} motion="fade">
+            <PeriodBar chips={barChips} lead={barLead} />
+          </MotionPane>
+        ) : (
+          <ChipsSkeleton />
+        )}
 
         {/* Day / Week / Month switch + Today (week-plan ideas, board 1) */}
         {pickMode ? null : (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View
-              accessibilityRole="tablist"
-              style={{ flex: 1, flexDirection: 'row', padding: 3, borderRadius: 12, backgroundColor: colors.bgGrouped }}
-            >
-              {(['day', 'week', 'month'] as const).map((v) => {
-                const on = view === v;
-                const label = v === 'day' ? t.viewDay : v === 'week' ? t.viewWeek : t.viewMonth;
-                return (
-                  <Pressable
-                    key={v}
-                    accessibilityRole="tab"
-                    accessibilityState={{ selected: on }}
-                    accessibilityLabel={fmt(t.viewA11y, { view: label })}
-                    onPress={() => switchView(v)}
-                    style={{
-                      flex: 1,
-                      minHeight: 38,
-                      borderRadius: 9,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: on ? colors.bg : 'transparent',
-                    }}
-                  >
-                    <Text style={{ color: colors.text, fontFamily: on ? fonts.uiSemi : fonts.ui, fontSize: fontSize.small }}>
-                      {label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <ViewSwitch
+              views={['day', 'week', 'month'] as const}
+              value={view}
+              labels={{ day: t.viewDay, week: t.viewWeek, month: t.viewMonth }}
+              a11y={(label) => fmt(t.viewA11y, { view: label })}
+              onChange={switchView}
+            />
             <Pill label={t.todayBtn} onPress={goToday} />
           </View>
         )}
@@ -1862,6 +1878,8 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
           </View>
         ) : null}
 
+        {pageShown ? (
+          <MotionPane key={pane.key} motion={pane.motion}>
         {view === 'month' && householdId ? (
           <MonthView
             householdId={householdId}
@@ -1878,9 +1896,10 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
           />
         ) : null}
 
-        {view !== 'month' && !loaded ? <Loading /> : null}
+        {view !== 'month' && !loaded ? <WeekSkeleton rowsOnly /> : null}
 
         {view === 'day' && loaded ? (
+          <MotionPane motion="fade">
           <DayView
             day={dayIndex}
             entries={entries}
@@ -1897,10 +1916,11 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
             onAdd={(day, slot) => setAddTarget({ mode: 'add', day, slot })}
             onAddFor={(day, slot, personIds) => setAddTarget({ mode: 'plate', day, slot, personIds })}
           />
+          </MotionPane>
         ) : null}
 
         {view === 'week' && loaded ? (
-          <>
+          <MotionPane motion="fade">
             {/* Status: progress, balance and plan state on one line; ideas on the next */}
             <View style={{ gap: 4 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -2076,8 +2096,12 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               pick={rowsPick}
             />
             )}
-          </>
+          </MotionPane>
         ) : null}
+          </MotionPane>
+        ) : (
+          <WeekSkeleton />
+        )}
       </ScrollView>
 
       {toast ? (
