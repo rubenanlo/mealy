@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { groupName } from '@/components/plan-taste-sheets';
 import { QuotaRow, TagEditor } from '@/components/preference-controls';
 import { Body, Button, Eyebrow, Field, Muted, SettingsGroup, Title } from '@/components/ui';
 import {
@@ -13,8 +14,9 @@ import {
   type DietProfile,
   type FodmapMode,
 } from '@/lib/diet';
+import { LIMIT_GROUPS, type FoodLimit, type LactoseLevel, type LimitGroup } from '@/lib/food-limits';
 import { markPersonsChanged } from '@/lib/household-data';
-import { useI18n } from '@/lib/i18n';
+import { fmt, useI18n } from '@/lib/i18n';
 import { backOr } from '@/lib/nav';
 import { supabase } from '@/lib/supabase';
 import { fonts, fontSize, minTapTarget, radius, screenPadding, useTheme } from '@/lib/theme';
@@ -76,6 +78,16 @@ export default function PersonPreferencesScreen() {
     setProfile({ ...profile, proteinQuotas: { period: 'week', targets } });
   };
 
+  const setLimits = (limits: FoodLimit[]) => profile && setProfile({ ...profile, limits });
+  const addLimit = (group: LimitGroup) =>
+    profile && setLimits([...profile.limits, { group, level: group === 'lactose' ? 'lactose_free_ok' : 'none' }]);
+  const tt = d.taste;
+  const levels: { level: LactoseLevel; label: string; hint: string }[] = [
+    { level: 'none', label: tt.levelNone, hint: tt.lactoseNone },
+    { level: 'lactose_free_ok', label: tt.levelFree, hint: tt.lactoseFree },
+    { level: 'small_ok', label: tt.levelSmall, hint: tt.lactoseSmall },
+  ];
+
   const save = async () => {
     if (!id || !profile) return;
     setSaving(true);
@@ -124,6 +136,99 @@ export default function PersonPreferencesScreen() {
           <Body style={{ fontFamily: fonts.uiSemi }}>{d.mealPrefs.title}</Body>
         </Pressable>
         <Title>{name}</Title>
+
+        {isEmployee ? null : (
+          <View style={{ gap: 10 }}>
+            <Eyebrow>{tt.cantEat}</Eyebrow>
+            <Muted>{fmt(tt.cantEatHint, { name })}</Muted>
+            {profile.limits.map((limit) => {
+              const label = groupName(tt, limit.group);
+              const current = levels.find((l) => l.level === limit.level);
+              return (
+                <View key={limit.group} style={{ backgroundColor: colors.card, borderRadius: radius.card, padding: 14, gap: 10 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Body style={{ fontFamily: fonts.uiSemi }}>{label}</Body>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={fmt(tt.removeLimit, { group: label })}
+                      onPress={() => setLimits(profile.limits.filter((l) => l.group !== limit.group))}
+                      style={{ width: minTapTarget, height: minTapTarget, alignItems: 'center', justifyContent: 'center' }}
+                    >
+                      <Ionicons name="close" size={18} color={colors.textMuted} />
+                    </Pressable>
+                  </View>
+                  {limit.group === 'lactose' ? (
+                    <>
+                      <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 4, backgroundColor: colors.bgGrouped, borderRadius: 10, padding: 4 }}>
+                        {levels.map((l) => {
+                          const selected = l.level === limit.level;
+                          return (
+                            <Pressable
+                              key={l.level}
+                              accessibilityRole="radio"
+                              accessibilityState={{ selected }}
+                              onPress={() =>
+                                setLimits(profile.limits.map((x) => (x.group === 'lactose' ? { ...x, level: l.level } : x)))
+                              }
+                              style={{
+                                flex: 1,
+                                minHeight: minTapTarget,
+                                borderRadius: 8,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                paddingHorizontal: 4,
+                                backgroundColor: selected ? colors.card : 'transparent',
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: colors.text,
+                                  fontFamily: selected ? fonts.uiSemi : fonts.ui,
+                                  fontSize: fontSize.meta,
+                                  textAlign: 'center',
+                                }}
+                              >
+                                {l.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      {current ? <Muted>{current.hint}</Muted> : null}
+                    </>
+                  ) : (
+                    <Muted>{fmt(tt.groupHint, { name })}</Muted>
+                  )}
+                </View>
+              );
+            })}
+            {LIMIT_GROUPS.some((g) => !profile.limits.some((l) => l.group === g)) ? (
+              <View style={{ backgroundColor: colors.card, borderRadius: radius.card, padding: 14, gap: 10 }}>
+                <Body style={{ fontFamily: fonts.uiSemi }}>{tt.addLimit}</Body>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {LIMIT_GROUPS.filter((g) => !profile.limits.some((l) => l.group === g)).map((g) => (
+                    <Pressable
+                      key={g}
+                      accessibilityRole="button"
+                      onPress={() => addLimit(g)}
+                      style={({ pressed }) => ({
+                        minHeight: minTapTarget,
+                        paddingHorizontal: 14,
+                        borderRadius: minTapTarget / 2,
+                        borderWidth: 1,
+                        borderColor: colors.border,
+                        justifyContent: 'center',
+                        backgroundColor: pressed ? colors.cardPressed : 'transparent',
+                      })}
+                    >
+                      <Text style={{ color: colors.text, fontFamily: fonts.uiMedium, fontSize: fontSize.meta }}>+ {groupName(tt, g)}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+          </View>
+        )}
 
         {/* Employees cook rather than eat: no weekly protein quotas for them. */}
         {isEmployee ? null : (

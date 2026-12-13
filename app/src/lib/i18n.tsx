@@ -26,6 +26,7 @@ import { planHome } from '@/lib/i18n/planHome';
 import { planImport } from '@/lib/i18n/planImport';
 import { weekPage } from '@/lib/i18n/weekPage';
 import { routine } from '@/lib/i18n/routine';
+import { taste } from '@/lib/i18n/taste';
 import { supabase } from '@/lib/supabase';
 
 export type Locale = 'en' | 'es' | 'fr' | 'it';
@@ -65,6 +66,7 @@ export const dictionaries = {
     aiPlan: aiPlan.en,
     weekPage: weekPage.en,
     routine: routine.en,
+    taste: taste.en,
     planHome: planHome.en,
     planImport: planImport.en,
   },
@@ -91,6 +93,7 @@ export const dictionaries = {
     aiPlan: aiPlan.es,
     weekPage: weekPage.es,
     routine: routine.es,
+    taste: taste.es,
     planHome: planHome.es,
     planImport: planImport.es,
   },
@@ -117,6 +120,7 @@ export const dictionaries = {
     aiPlan: aiPlan.fr,
     weekPage: weekPage.fr,
     routine: routine.fr,
+    taste: taste.fr,
     planHome: planHome.fr,
     planImport: planImport.fr,
   },
@@ -143,6 +147,7 @@ export const dictionaries = {
     aiPlan: aiPlan.it,
     weekPage: weekPage.it,
     routine: routine.it,
+    taste: taste.it,
     planHome: planHome.it,
     planImport: planImport.it,
   },

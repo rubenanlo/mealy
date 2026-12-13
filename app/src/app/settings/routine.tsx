@@ -351,6 +351,56 @@ export default function RoutineScreen() {
           ) : null}
         </Card>
 
+        <Card>
+          <ToggleRow
+            title={d.taste.healthyTitle}
+            sub={d.taste.healthyHint}
+            value={routine.healthyWeek}
+            onChange={(on) => update((r) => ({ ...r, healthyWeek: on }))}
+          />
+        </Card>
+
+        {routine.habitPins.length > 0 || routine.habitMutes.length > 0 ? (
+          <Card>
+            {(
+              [
+                ['habitPins', d.taste.pinsTitle, d.taste.pinsHint],
+                ['habitMutes', d.taste.mutesTitle, null],
+              ] as const
+            ).map(([list, title, hint]) =>
+              routine[list].length === 0 ? null : (
+                <View key={list} style={{ gap: 6 }}>
+                  <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.base }}>{title}</Text>
+                  {hint ? <Muted>{hint}</Muted> : null}
+                  {routine[list].map((pin) => {
+                    const dish = recipes.find((r) => r.id === pin.recipeId)?.title ?? d.plan.recipeFallback;
+                    const meal = `${d.common.days[pin.day] ?? ''} · ${pin.slot === 'lunch' ? d.common.lunch : d.common.dinner}`;
+                    const label = fmt(d.taste.pinLine, { meal, dish });
+                    return (
+                      <View key={`${pin.recipeId}-${pin.day}-${pin.slot}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={{ flex: 1, color: colors.text, fontFamily: fonts.ui, fontSize: fontSize.small }}>{label}</Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`${d.taste.remove}: ${label}`}
+                          onPress={() =>
+                            update((r) => ({
+                              ...r,
+                              [list]: r[list].filter((p) => !(p.recipeId === pin.recipeId && p.day === pin.day && p.slot === pin.slot)),
+                            }))
+                          }
+                          style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Ionicons name="close" size={18} color={colors.textMuted} />
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+              )
+            )}
+          </Card>
+        ) : null}
+
         <Eyebrow style={{ marginTop: 8 }}>{t.rulesTitle}</Eyebrow>
         {routine.rules.length === 0 ? <Muted>{t.rulesNone}</Muted> : null}
         {routine.rules.map((rule) => (

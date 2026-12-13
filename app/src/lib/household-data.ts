@@ -4,6 +4,7 @@ import { useCallback, useRef } from 'react';
 
 import type { RecipeListItem } from '@/components/recipe-cards';
 import { supabase } from '@/lib/supabase';
+import type { MealSlot } from '@/lib/plan';
 
 /**
  * Household data several tabs need (the recipe library, people, plan
@@ -95,6 +96,7 @@ export interface PlanHistoryRow {
   week_start: string;
   /** 0 = Monday … 6 = Sunday, within week_start's week. */
   day?: number;
+  slot?: MealSlot;
 }
 
 async function fetchPlanHistory(householdId: string): Promise<PlanHistoryRow[]> {
@@ -102,7 +104,7 @@ async function fetchPlanHistory(householdId: string): Promise<PlanHistoryRow[]> 
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await supabase
       .from('plan_entries')
-      .select('id, recipe_id, day, meal_plans!inner(household_id, week_start)')
+      .select('id, recipe_id, day, slot, meal_plans!inner(household_id, week_start)')
       .eq('meal_plans.household_id', householdId)
       .not('recipe_id', 'is', null)
       .order('id')
@@ -112,9 +114,10 @@ async function fetchPlanHistory(householdId: string): Promise<PlanHistoryRow[]> 
     for (const row of (data ?? []) as unknown as {
       recipe_id: string;
       day: number;
+      slot: MealSlot;
       meal_plans: { week_start: string };
     }[]) {
-      rows.push({ recipe_id: row.recipe_id, week_start: row.meal_plans.week_start, day: row.day });
+      rows.push({ recipe_id: row.recipe_id, week_start: row.meal_plans.week_start, day: row.day, slot: row.slot });
     }
     if (!data || data.length < PAGE) return rows;
   }
