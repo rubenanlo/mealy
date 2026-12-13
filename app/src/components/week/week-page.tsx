@@ -148,6 +148,8 @@ interface RecipeLite {
   fodmap_override?: 'low' | 'moderate' | 'high' | null;
   meal_type?: 'main' | 'breakfast' | 'dessert' | 'side' | null;
   dish_type?: string | null;
+  /** Set on a "My version" row: the original recipe's id. */
+  variant_of?: string | null;
 }
 
 interface MealPlanRow {
@@ -204,16 +206,24 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
       ),
     [recipesQuery.data, locale]
   );
-  /** Most recent past week each recipe was planned for. */
+  /**
+   * Recipes to offer in pickers: originals only. A "My version" row shares the
+   * original's title, so listing it made every personalised dish show up twice.
+   * `recipes` keeps the versions so planned entries that point at one still resolve.
+   */
+  const pickable = useMemo(() => recipes.filter((r) => !r.variant_of), [recipes]);
+  /** Most recent past week each recipe was planned for (a version counts for its original). */
   const lastPlanned = useMemo(() => {
+    const rootOf = new Map(recipes.map((r) => [r.id, r.variant_of ?? r.id]));
     const last = new Map<string, string>();
     for (const row of historyQuery.data ?? []) {
       if (row.week_start >= currentWeek) continue;
-      const prev = last.get(row.recipe_id);
-      if (!prev || row.week_start > prev) last.set(row.recipe_id, row.week_start);
+      const id = rootOf.get(row.recipe_id) ?? row.recipe_id;
+      const prev = last.get(id);
+      if (!prev || row.week_start > prev) last.set(id, row.week_start);
     }
     return last;
-  }, [historyQuery.data, currentWeek]);
+  }, [historyQuery.data, currentWeek, recipes]);
   /** Latest past week_start each recipe was planned (freshness for suggestions). */
   /** Future weeks that already hold meals or ideas (extra chips). */
   const [laterWeeks, setLaterWeeks] = useState<string[]>([]);
@@ -428,8 +438,8 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
             : t.salad;
 
   const mains = useMemo(
-    () => recipes.filter((r) => (r.meal_type ?? 'main') === 'main' && !looksLikeDessert(r.dish_type, r.tags)),
-    [recipes]
+    () => pickable.filter((r) => (r.meal_type ?? 'main') === 'main' && !looksLikeDessert(r.dish_type, r.tags)),
+    [pickable]
   );
   const weeksSince = useCallback(
     (id: string) => {
@@ -454,7 +464,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
     [categoryOf, weeksSince]
   );
   const addRecipes = useMemo(() => mains.map(toAddRecipe), [mains, toAddRecipe]);
-  const allAddRecipes = useMemo(() => recipes.map(toAddRecipe), [recipes, toAddRecipe]);
+  const allAddRecipes = useMemo(() => pickable.map(toAddRecipe), [pickable, toAddRecipe]);
 
   const mainEntries = useMemo(() => entries.filter((e) => splitSlot(entries, e.day, e.slot).main?.id === e.id), [entries]);
   const saladCount = mainEntries.filter((e) => e.recipe_id && recipeById.get(e.recipe_id) && isSalad(recipeById.get(e.recipe_id)!)).length;
@@ -469,7 +479,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   );
   const suggestions = useMemo(() => {
     if (addTarget?.mode === 'side') {
-      return { ideas: [], gaps: sideSuggestions(recipes, '', 6).map((r) => r.id), recent: [] };
+      return { ideas: [], gaps: sideSuggestions(pickable, '', 6).map((r) => r.id), recent: [] };
     }
     return addSuggestions({
       recipes: addRecipes,
@@ -477,7 +487,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
       plannedRecipeIds: new Set(entries.map((e) => e.recipe_id).filter((id): id is string => !!id)),
       missing,
     });
-  }, [addTarget, recipes, addRecipes, ideas, entries, missing]);
+  }, [addTarget, pickable, addRecipes, ideas, entries, missing]);
 
   const tally = useMemo(() => {
     const counts = new Map<string, number>();

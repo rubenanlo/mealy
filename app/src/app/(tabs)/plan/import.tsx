@@ -136,6 +136,8 @@ export default function ImportPlanScreen() {
           .from('recipes')
           .select('id, title, cover_image_path, prep_minutes, cook_minutes, tags, dish_type, recipe_translations(locale, title)')
           .eq('household_id', householdId)
+          // Originals only: a "My version" row has the same title and would list twice.
+          .is('variant_of', null)
           .order('title'),
         // Table from migration 0041; until it exists this just returns an error and nothing is remembered.
         supabase.from('plan_import_matches').select('phrase, recipe_id, custom_title').eq('household_id', householdId),

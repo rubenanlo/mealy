@@ -67,6 +67,8 @@ export default function RoutineScreen() {
         .from('recipes')
         .select('id, title, tags, dish_type, meal_type, recipe_translations(locale, title)')
         .eq('household_id', householdId)
+        // Originals only: a "My version" row has the same title and would list twice.
+        .is('variant_of', null)
         .order('title'),
     ]);
     setPersons((personRows as PersonRow[]) ?? []);
