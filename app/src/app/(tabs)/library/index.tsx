@@ -38,6 +38,14 @@ import {
   type UpcomingCell,
 } from "@/components/upcoming-strip";
 import { UpNextCarousel } from "@/components/week/up-next-card";
+import { KitchenNotesBand } from "@/components/kitchen-notes";
+import {
+  pickKitchenNotes,
+  requestArticleSync,
+  useArticles,
+  useTechniqueLinks,
+  type UpcomingMealRef,
+} from "@/lib/articles";
 import { SaveSheet } from "@/components/save-sheet";
 import {
   EmptyState,
@@ -177,6 +185,15 @@ export default function HomeScreen() {
   const personsQuery = useHouseholdPersons(householdId);
   const historyQuery = usePlanHistory(householdId);
   useRefetchOnFocus(recipesQuery, personsQuery, historyQuery);
+  // Kitchen Notes (0045): articles + which recipe steps use them.
+  const articlesQuery = useArticles(householdId);
+  const linksQuery = useTechniqueLinks(householdId);
+  useRefetchOnFocus(articlesQuery, linksQuery);
+  const articleCount = articlesQuery.data?.length ?? 0;
+  useEffect(() => {
+    if (!articlesQuery.isSuccess) return;
+    void requestArticleSync(householdId, articleCount > 0);
+  }, [householdId, articlesQuery.isSuccess, articleCount]);
   const [restWeeks, setRestWeeks] = useState(3);
   const activeJobIds = useRef<Set<string>>(new Set());
   const [members, setMembers] = useState<MemberRow[]>([]);
@@ -457,6 +474,31 @@ export default function HomeScreen() {
     locale,
     d,
   ]);
+
+  /** Upcoming meals with a recipe, for Kitchen Notes' "for Tuesday's…" lead. */
+  const kitchenNotes = useMemo(() => {
+    const articles = articlesQuery.data ?? [];
+    if (articles.length === 0) return null;
+    const today = new Date().setHours(0, 0, 0, 0);
+    const refs: UpcomingMealRef[] = upcoming.flatMap((cell) => {
+      const daysAway = Math.round(
+        (dayDate(cell.weekIso ?? weekIso, cell.day).getTime() - today) / 86_400_000,
+      );
+      return cell.dishRecipeIds.flatMap((recipeId, i) =>
+        recipeId
+          ? [{ recipeId, title: cell.titles[i] ?? "", day: cell.day, slot: cell.slot, daysAway }]
+          : [],
+      );
+    });
+    const pick = pickKitchenNotes(articles, linksQuery.data ?? [], refs);
+    if (!pick) return null;
+    const leadCover =
+      pick.reason.kind === "upcoming"
+        ? (householdRecipes.find((r) => r.id === (pick.reason as { meal: UpcomingMealRef }).meal.recipeId)
+            ?.cover_image_path ?? null)
+        : null;
+    return { pick, leadCover };
+  }, [articlesQuery.data, linksQuery.data, upcoming, weekIso, householdRecipes]);
 
   const openRecipe = (id: string) => router.push(`/recipe/${id}`);
 
@@ -784,6 +826,20 @@ export default function HomeScreen() {
                 />
                 <Hairline />
               </View>
+            ) : null}
+
+            {kitchenNotes ? (
+              <KitchenNotesBand
+                pick={kitchenNotes.pick}
+                leadCover={kitchenNotes.leadCover}
+                dateLabel={new Date().toLocaleDateString(locale, {
+                  weekday: "short",
+                  day: "numeric",
+                  month: "short",
+                })}
+                onOpen={(article) => router.push(`/article/${article.id}`)}
+                onSeeAll={() => router.push("/articles")}
+              />
             ) : null}
 
             {carousel.length > 0 ? (

@@ -56,3 +56,5 @@ class IngestResult(BaseModel):
     canonical: CanonicalRecipe | None = None
     needs_review: bool = False
     image_urls: list[str] = Field(default_factory=list)
+    # Reels: the account that posted it, for crediting an article written from it.
+    author: str | None = None
