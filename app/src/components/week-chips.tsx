@@ -21,7 +21,18 @@ export function useWeekSummaries(
   enabled: boolean,
   refreshKey = 0
 ): Map<string, WeekSummary> {
+  return useWeekSummaryState(householdId, weeks, enabled, refreshKey).summaries;
+}
+
+/** As useWeekSummaries, plus `ready` once the first counts are in. */
+export function useWeekSummaryState(
+  householdId: string,
+  weeks: string[],
+  enabled: boolean,
+  refreshKey = 0
+): { summaries: Map<string, WeekSummary>; ready: boolean } {
   const [summaries, setSummaries] = useState<Map<string, WeekSummary>>(new Map());
+  const [ready, setReady] = useState(false);
   const key = weeks.join(',');
   useEffect(() => {
     if (!enabled || weeks.length === 0) return;
@@ -51,6 +62,7 @@ export function useWeekSummaries(
         next.set(row.week_start, { ...s, ideas: s.ideas + 1 });
       }
       setSummaries(next);
+      setReady(true);
     });
     return () => {
       cancelled = true;
@@ -58,7 +70,7 @@ export function useWeekSummaries(
     // `key` stands in for the weeks array.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [householdId, key, enabled, refreshKey]);
-  return summaries;
+  return { summaries, ready };
 }
 
 /**
