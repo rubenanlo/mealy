@@ -119,6 +119,7 @@ export interface PlannerRecipe {
   dish_type?: string | null;
   /** Set on a recipe version (low-FODMAP / My version): the original's id. */
   variant_of?: string | null;
+  variant_kind?: 'low_fodmap' | 'custom' | null;
 }
 
 /** What the week screen already computes for "Choose for us": candidates, quotas, history. */
@@ -370,13 +371,15 @@ export function AiWeekPlanner(props: {
       })),
     [recipes, index]
   );
-  const favs = useMemo(
-    () =>
-      effective
-        ? favouriteSets(effective, recipeRoutine)
-        : { favouriteIds: new Set<string>(), dayBeforeIds: new Set<string>() },
-    [effective, recipeRoutine]
-  );
+  const favs = useMemo(() => {
+    const sets = effective
+      ? favouriteSets(effective, recipeRoutine)
+      : { favouriteIds: new Set<string>(), dayBeforeIds: new Set<string>() };
+    // Candidates are originals: a favourite My version counts for its original too.
+    const withRoots = (ids: ReadonlySet<string>) => new Set([...ids, ...[...ids].map(rootOf)]);
+    return { favouriteIds: withRoots(sets.favouriteIds), dayBeforeIds: withRoots(sets.dayBeforeIds) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effective, recipeRoutine, recipeById]);
   const scoring = useMemo<RoutineScoring | undefined>(
     () =>
       effective
@@ -464,7 +467,13 @@ export function AiWeekPlanner(props: {
         .filter((c) => !recipeById.get(c.id)?.variant_of)
         .map((c) => {
           const r = recipeById.get(c.id);
-          return { ...c, kinds: kindsFor(c.id, !!r && isSalad(r)) };
+          // Planning its My version counts as planning the dish (rest weeks, "New" tag).
+          const weeks = (ctx?.candidates ?? [])
+            .filter((v) => v.id === c.id || recipeById.get(v.id)?.variant_of === c.id)
+            .map((v) => v.weeksSincePlanned)
+            .filter((w): w is number => w !== null);
+          const weeksSincePlanned = weeks.length > 0 ? Math.min(...weeks) : c.weeksSincePlanned;
+          return { ...c, weeksSincePlanned, kinds: kindsFor(c.id, !!r && isSalad(r)) };
         }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ctx, recipeById, favs, groupsById, healthOn]
@@ -519,7 +528,9 @@ export function AiWeekPlanner(props: {
   const preferIds = recipeIdeas
     .filter((i) => ideaPicks.has(i.id))
     .map((i) => i.recipe_id)
-    .filter((id): id is string => !!id);
+    .filter((id): id is string => !!id)
+    // Candidates are originals: an idea saved as a My version pulls its original.
+    .map(rootOf);
 
   const proposalInput = (avoidIds: string[] = []): ProposalInput => ({
     cells: openCells,
@@ -545,14 +556,23 @@ export function AiWeekPlanner(props: {
     extraBonus,
   });
 
-  /** A flagged dish that has a version without the problem (e.g. our lactose-free My version) uses it. */
+  /**
+   * Candidates are originals only, so a proposed dish goes back to the household's
+   * own copy: its My version when it has one (as before, when versions were
+   * candidates of their own), and, when the dish clashes with a food limit, any
+   * version without the problem (e.g. our lactose-free My version).
+   */
   const withVersions = (list: ProposedMeal[]): ProposedMeal[] =>
     list.map((m) => {
-      if (!m.recipeId || m.leftover || flagsAt(m.recipeId, m.day, m.slot).length === 0) return m;
-      const version = [...recipeById.values()].find(
-        (r) => r.variant_of === m.recipeId && flagsAt(r.id, m.day, m.slot).length === 0
-      );
-      return version ? { ...m, recipeId: version.id } : m;
+      if (!m.recipeId || m.leftover) return m;
+      const rootId = m.recipeId;
+      const versions = [...recipeById.values()].filter((r) => r.variant_of === rootId);
+      if (versions.length === 0) return m;
+      const clean = (id: string) => flagsAt(id, m.day, m.slot).length === 0;
+      const mine = versions.find((r) => r.variant_kind === 'custom');
+      if (clean(rootId)) return mine && clean(mine.id) ? { ...m, recipeId: mine.id } : m;
+      const fix = mine && clean(mine.id) ? mine : versions.find((r) => clean(r.id));
+      return fix ? { ...m, recipeId: fix.id } : m;
     });
 
   const dayName = (day: number) => d.common.days[day] ?? '';
@@ -604,7 +624,7 @@ export function AiWeekPlanner(props: {
   };
 
   const tryDifferent = () => {
-    makePlan(meals.map((m) => m.recipeId).filter((id): id is string => !!id));
+    makePlan(meals.map((m) => m.recipeId).filter((id): id is string => !!id).map(rootOf));
     setSides(new Map());
   };
 

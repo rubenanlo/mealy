@@ -149,6 +149,7 @@ interface RecipeLite {
   meal_type?: 'main' | 'breakfast' | 'dessert' | 'side' | null;
   dish_type?: string | null;
   variant_of?: string | null;
+  variant_kind?: 'low_fodmap' | 'custom' | null;
 }
 
 interface MealPlanRow {

@@ -46,11 +46,12 @@ type Translation = {
 export type HouseholdRecipeRow = RecipeListItem & {
   dish_type: string | null;
   variant_of: string | null;
+  variant_kind: 'low_fodmap' | 'custom' | null;
   recipe_translations: Translation[] | null;
 };
 
 const RECIPE_COLUMNS =
-  'id, title, tags, needs_review, cover_image_path, servings, prep_minutes, cook_minutes, created_at, created_by, ingredients, fodmap_override, meal_type, dish_type, variant_of, recipe_translations(locale, title, ingredients)';
+  'id, title, tags, needs_review, cover_image_path, servings, prep_minutes, cook_minutes, created_at, created_by, ingredients, fodmap_override, meal_type, dish_type, variant_of, variant_kind, recipe_translations(locale, title, ingredients)';
 
 async function fetchRecipes(householdId: string): Promise<HouseholdRecipeRow[]> {
   const rows: HouseholdRecipeRow[] = [];
