@@ -3,13 +3,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AddToWeekSheet } from '@/components/add-to-week';
 import { Body, Button, Eyebrow, Field, Muted, Title } from '@/components/ui';
 import { WeekChips, useWeekSummaries } from '@/components/week-chips';
 import { useHousehold } from '@/lib/auth';
 import { invalidateLists } from '@/lib/list-refresh';
 import { fmt, useI18n } from '@/lib/i18n';
 import { dayDate, weekStart } from '@/lib/plan';
-import { ideaPayload, weekChoices } from '@/lib/plan-ideas';
+import { ideaPayload, weekChoices, type PlanIdea } from '@/lib/plan-ideas';
 import { titleMatches } from '@/lib/search-text';
 import { supabase } from '@/lib/supabase';
 import { localizedTitle } from '@/lib/translations';
@@ -26,11 +27,15 @@ interface RecipeOption {
 type Choice = { kind: 'recipe'; id: string; title: string } | { kind: 'custom'; title: string };
 
 const MAX_RESULTS = 6;
+/** Saved ideas shown before "Show all". */
+const IDEAS_PREVIEW = 5;
 
 /**
  * "Save an idea": park a library recipe or a typed meal for a later week,
  * without a day (migration 0037). Opened from the week screen and the
- * Meal plans overview.
+ * Meal plans overview. Below the form it lists the ideas already saved for
+ * the chosen week; Plan opens the Add to plan sheet with that idea, which
+ * gives it a day and meal and takes it off the list.
  */
 export function IdeaSheet({
   visible,
@@ -56,7 +61,38 @@ export function IdeaSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const summaries = useWeekSummaries(householdId, weeks, visible);
+  /** Ideas already saved for the chosen week. */
+  const [ideas, setIdeas] = useState<PlanIdea[]>([]);
+  /** Bumped after an idea is planned or removed, to reload the list and chip counts. */
+  const [ideasKey, setIdeasKey] = useState(0);
+  const [showAllIdeas, setShowAllIdeas] = useState(false);
+  /** Idea whose ··· was tapped: its row shows Remove instead of Plan. */
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [ideaToPlan, setIdeaToPlan] = useState<PlanIdea | null>(null);
+
+  const summaries = useWeekSummaries(householdId, weeks, visible, ideasKey);
+
+  useEffect(() => {
+    setShowAllIdeas(false);
+    setConfirmId(null);
+  }, [weekIso, visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    supabase
+      .from('plan_ideas')
+      .select('*')
+      .eq('household_id', householdId)
+      .eq('week_start', weekIso)
+      .order('created_at')
+      .then(({ data }) => {
+        if (!cancelled) setIdeas((data as PlanIdea[]) ?? []);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, householdId, weekIso, ideasKey]);
 
   useEffect(() => {
     if (!visible) return;
@@ -89,6 +125,29 @@ export function IdeaSheet({
       cancelled = true;
     };
   }, [visible, householdId, initialWeek, locale, weeks]);
+
+  const recipeTitles = useMemo(() => new Map(recipes.map((r) => [r.id, r.title])), [recipes]);
+  const ideaTitle = (idea: PlanIdea) =>
+    idea.custom_title ?? (idea.recipe_id ? recipeTitles.get(idea.recipe_id) : undefined) ?? d.plan.recipeFallback;
+
+  /** Something changed the week's ideas: reload here and let the opener refresh. */
+  const ideasChanged = () => {
+    setIdeasKey((k) => k + 1);
+    invalidateLists('plan');
+    onSaved?.();
+  };
+
+  const removeIdea = async (idea: PlanIdea) => {
+    setError(null);
+    const { error: deleteErr } = await supabase.from('plan_ideas').delete().eq('id', idea.id);
+    if (deleteErr) {
+      setError(d.components.removeIdeaError);
+      return;
+    }
+    setConfirmId(null);
+    setIdeas((list) => list.filter((i) => i.id !== idea.id));
+    ideasChanged();
+  };
 
   const query = search.trim();
   const results = query
@@ -216,9 +275,115 @@ export function IdeaSheet({
             loading={busy}
             disabled={!choice}
           />
+
+          {ideas.length > 0 ? (
+            <View style={{ marginTop: 8 }}>
+              <Eyebrow>{fmt(d.components.savedIdeasHead, { n: ideas.length })}</Eyebrow>
+              {(showAllIdeas ? ideas : ideas.slice(0, IDEAS_PREVIEW)).map((idea) => {
+                const title = ideaTitle(idea);
+                const confirming = confirmId === idea.id;
+                return (
+                  <View
+                    key={idea.id}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      minHeight: 56,
+                      borderBottomWidth: 1,
+                      borderBottomColor: colors.border,
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0, paddingVertical: 8 }}>
+                      <Text numberOfLines={2} style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.small }}>
+                        {title}
+                      </Text>
+                      {idea.note ? (
+                        <Text numberOfLines={1} style={{ color: colors.textMuted, fontFamily: fonts.ui, fontSize: fontSize.meta }}>
+                          {idea.note}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={fmt(confirming ? d.components.removeIdeaA11y : d.components.planIdeaA11y, { title })}
+                      onPress={() => (confirming ? void removeIdea(idea) : setIdeaToPlan(idea))}
+                      style={({ pressed }) => ({
+                        minHeight: 36,
+                        paddingHorizontal: 16,
+                        borderRadius: 999,
+                        borderWidth: 1.5,
+                        borderColor: confirming ? colors.danger : colors.text,
+                        backgroundColor: confirming ? colors.danger : pressed ? colors.cardPressed : 'transparent',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      })}
+                    >
+                      <Text
+                        style={{
+                          color: confirming ? colors.accentText : colors.text,
+                          fontFamily: fonts.uiSemi,
+                          fontSize: fontSize.meta,
+                        }}
+                      >
+                        {confirming ? d.components.removeIdea : d.components.planIdea}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={fmt(d.components.ideaMoreA11y, { title })}
+                      accessibilityState={{ expanded: confirming }}
+                      onPress={() => setConfirmId(confirming ? null : idea.id)}
+                      hitSlop={4}
+                      style={({ pressed }) => ({
+                        width: minTapTarget,
+                        height: minTapTarget,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        opacity: pressed ? 0.6 : 1,
+                      })}
+                    >
+                      <Ionicons name={confirming ? 'close' : 'ellipsis-horizontal'} size={20} color={colors.text} />
+                    </Pressable>
+                  </View>
+                );
+              })}
+              {ideas.length > IDEAS_PREVIEW ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setShowAllIdeas((v) => !v)}
+                  style={({ pressed }) => ({
+                    minHeight: minTapTarget,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    opacity: pressed ? 0.6 : 1,
+                  })}
+                >
+                  <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.small }}>
+                    {showAllIdeas ? d.components.showFewerIdeas : fmt(d.components.showAllIdeas, { n: ideas.length })}
+                  </Text>
+                  <Ionicons name={showAllIdeas ? 'chevron-up' : 'chevron-down'} size={16} color={colors.text} />
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
+
           <Button label={d.common.cancel} kind="secondary" onPress={onClose} disabled={busy} />
         </ScrollView>
       </SafeAreaView>
+
+      {/* Plan an idea: same sheet the week page uses (pick day + lunch/dinner). */}
+      <AddToWeekSheet
+        visible={ideaToPlan !== null}
+        recipeId={ideaToPlan?.recipe_id ?? null}
+        customTitle={ideaToPlan?.custom_title ?? null}
+        recipeTitle={ideaToPlan ? ideaTitle(ideaToPlan) : ''}
+        idea={ideaToPlan}
+        initialWeek={weekIso}
+        onClose={() => setIdeaToPlan(null)}
+        onAdded={ideasChanged}
+      />
     </Modal>
   );
 }
