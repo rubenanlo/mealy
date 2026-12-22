@@ -65,7 +65,7 @@ import {
 import { useAuth, useHousehold } from '@/lib/auth';
 import type { CanonicalIngredient, FodmapTier } from '@/lib/canonical';
 import { confirmDestructive, notify } from '@/lib/confirm';
-import { markRatingsChanged, markRecipesChanged } from '@/lib/household-data';
+import { markRatingsChanged, markRecipesChanged, queryClient } from '@/lib/household-data';
 import { invalidateLists } from '@/lib/list-refresh';
 import { backOr } from '@/lib/nav';
 import { recordRecentlyViewed } from '@/lib/recently-viewed';
@@ -138,7 +138,17 @@ import {
 } from '@/lib/worker';
 import { BottomSheetModal } from '@/components/bottom-sheet-modal';
 import { StepTechniques } from '@/components/kitchen-notes';
-import { techniquesByStep, useArticles, useTechniqueLinks, type Article } from '@/lib/articles';
+import { SwitchedUndo, SwitchSheet, TipNudge, type SwitchedParams } from '@/components/switch-kind';
+import {
+  canSwitchToArticle,
+  convertRecipeToArticle,
+  isRecipePlanned,
+  keepAsRecipe,
+  keptAsRecipe,
+  looksLikeTip,
+  type SwitchError,
+} from '@/lib/switch-kind';
+import { articleKeys, techniquesByStep, useArticles, useTechniqueLinks, type Article } from '@/lib/articles';
 
 interface RecipeDetail {
   id: string;
@@ -446,6 +456,9 @@ export default function RecipeSheetScreen() {
     assignWeek,
     version: versionParam,
     lang: langParam,
+    switchedFrom,
+    switchedKind,
+    keep: keepParam,
   } = useLocalSearchParams<{
     id: string;
     /** Set when opened from the planner / "what's next": scale to this meal's servings. */
@@ -465,7 +478,7 @@ export default function RecipeSheetScreen() {
     version?: string;
     /** Language picked in the language sheet; carried across version switches. */
     lang?: string;
-  }>();
+  } & SwitchedParams>();
   const { colors, dark } = useTheme();
   const { d, locale } = useI18n();
   const router = useRouter();
@@ -642,6 +655,15 @@ export default function RecipeSheetScreen() {
   const [aiOpen, setAiOpen] = useState(false);
   const [family, setFamily] = useState<VariantFamily | null>(null);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  // Recipe → Kitchen Notes article (switch-kind): sheet, nudge dismissals.
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [switchError, setSwitchError] = useState<SwitchError | null>(null);
+  const [switchPlanned, setSwitchPlanned] = useState(false);
+  const [keptIds, setKeptIds] = useState<string[] | null>(null);
+  useEffect(() => {
+    void keptAsRecipe().then(setKeptIds);
+  }, []);
   // Mealy AI assistant: change → My version, ask, units (migration 0036).
   const [editOpen, setEditOpen] = useState(false);
   const [editInitial, setEditInitial] = useState<string | null>(null);
@@ -1593,6 +1615,33 @@ export default function RecipeSheetScreen() {
     return own.size > 0 || !recipe.variant_of ? own : techniquesByStep([recipe.variant_of], articles, links);
   })();
   const openArticle = (articleId: string) => router.push(`/article/${articleId}`);
+  const canMakeArticle = !isNew && canSwitchToArticle(sources, recipe.variant_of);
+  const showTipNudge =
+    canMakeArticle && keptIds !== null && !keptIds.includes(recipe.id) && looksLikeTip(recipe, sources);
+  const openSwitch = () => {
+    setSwitchError(null);
+    setSwitchPlanned(false);
+    setSwitchOpen(true);
+    void isRecipePlanned(recipe.id).then(setSwitchPlanned);
+  };
+  const confirmSwitch = async (keep: boolean) => {
+    if (switchBusy) return;
+    setSwitchBusy(true);
+    setSwitchError(null);
+    const result = await convertRecipeToArticle(recipe.id);
+    setSwitchBusy(false);
+    if ('error' in result) {
+      setSwitchError(result.error);
+      return;
+    }
+    // Refetch first so the article page has the new article to show.
+    await queryClient.invalidateQueries({ queryKey: articleKeys.all(householdId) });
+    setSwitchOpen(false);
+    router.replace({
+      pathname: '/article/[id]',
+      params: { id: result.id, switchedFrom: recipe.id, switchedKind: 'recipe', keep: keep ? '1' : '0' },
+    });
+  };
   const canCook = !isNew && !assignTarget && displaySteps.length > 0;
   const actionBottom = (Platform.OS === 'ios' ? insets.bottom : insets.bottom) + 16;
   // While a list is in edit mode the floating action covers the editor's own
@@ -1836,6 +1885,16 @@ export default function RecipeSheetScreen() {
               ) : null}
             </View>
 
+            {showTipNudge ? (
+              <TipNudge
+                onMakeArticle={openSwitch}
+                onKeep={() => {
+                  setKeptIds((ids) => [recipe.id, ...(ids ?? [])]);
+                  void keepAsRecipe(recipe.id);
+                }}
+              />
+            ) : null}
+
             {!isNew ? (
               <RatingRow rating={familyRating.rating} history={cookHistory} onPress={() => setRatingOpen(true)} />
             ) : null}
@@ -1872,6 +1931,7 @@ export default function RecipeSheetScreen() {
                 onPress={() => void runReExtract()}
               />
             ) : null}
+            {canMakeArticle ? <LinkButton label={d.switchKind.turnIntoArticle} onPress={openSwitch} /> : null}
 
             <Hairline />
 
@@ -2819,6 +2879,23 @@ export default function RecipeSheetScreen() {
         onStartOver={() => openEditChat({ fromOriginal: true })}
         onDelete={deleteCustom}
         onClose={() => setManageOpen(false)}
+      />
+
+      <SwitchSheet
+        visible={switchOpen}
+        direction="toArticle"
+        planned={switchPlanned}
+        busy={switchBusy}
+        error={switchError}
+        onConfirm={(keep) => void confirmSwitch(keep)}
+        onClose={() => setSwitchOpen(false)}
+      />
+      <SwitchedUndo
+        params={{ switchedFrom, switchedKind, keep: keepParam }}
+        newId={recipe.id}
+        newKind="recipe"
+        householdId={householdId}
+        bottom={insets.bottom + 96}
       />
 
       {savedToast ? (

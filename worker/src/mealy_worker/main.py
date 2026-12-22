@@ -41,6 +41,7 @@ from .ingest.media import ingest_images, ingest_pdf
 from .ingest.social import ingest_social
 from .ingest.url import ingest_url
 from .articles import run_sync
+from .convert import ConvertError, article_to_recipe, recipe_to_article
 from .jobs import run_capture_job
 from .matching import IngredientMatch, match_ingredients
 from .plan_import import (
@@ -186,6 +187,38 @@ async def articles_sync_route(
     background. Membership is checked inside the task (service role)."""
     background.add_task(run_sync, body.household_id, claims.get("sub", ""))
     return {"queued": True}
+
+
+class RecipeToArticleBody(BaseModel):
+    recipe_id: str
+
+
+class ArticleToRecipeBody(BaseModel):
+    article_id: str
+
+
+@app.post("/convert/recipe-to-article")
+async def recipe_to_article_route(
+    body: RecipeToArticleBody, claims: dict = Depends(verify_token)
+) -> dict:
+    """Write a Kitchen Notes article from a recipe's stored capture. The
+    recipe stays; the app removes it after its Undo window (convert.py)."""
+    try:
+        return {"article_id": await recipe_to_article(body.recipe_id, claims.get("sub", ""))}
+    except ConvertError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+
+
+@app.post("/convert/article-to-recipe")
+async def article_to_recipe_route(
+    body: ArticleToRecipeBody, claims: dict = Depends(verify_token)
+) -> dict:
+    """Build a recipe from an article's stored capture. The article stays;
+    the app removes it after its Undo window (convert.py)."""
+    try:
+        return {"recipe_id": await article_to_recipe(body.article_id, claims.get("sub", ""))}
+    except ConvertError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
 
 
 @app.post("/ingest/social", response_model=IngestResult)
