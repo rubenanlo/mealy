@@ -22,6 +22,7 @@ import { person } from '@/lib/i18n/person';
 import { plan } from '@/lib/i18n/plan';
 import { recipe } from '@/lib/i18n/recipe';
 import { search } from '@/lib/i18n/search';
+import { switchKind } from '@/lib/i18n/switchKind';
 import { settings } from '@/lib/i18n/settings';
 import { planHome } from '@/lib/i18n/planHome';
 import { planImport } from '@/lib/i18n/planImport';
@@ -71,6 +72,7 @@ export const dictionaries = {
     planHome: planHome.en,
     planImport: planImport.en,
     notes: notes.en,
+    switchKind: switchKind.en,
   },
   es: {
     common: common.es,
@@ -99,6 +101,7 @@ export const dictionaries = {
     planHome: planHome.es,
     planImport: planImport.es,
     notes: notes.es,
+    switchKind: switchKind.es,
   },
   fr: {
     common: common.fr,
@@ -127,6 +130,7 @@ export const dictionaries = {
     planHome: planHome.fr,
     planImport: planImport.fr,
     notes: notes.fr,
+    switchKind: switchKind.fr,
   },
   it: {
     common: common.it,
@@ -155,6 +159,7 @@ export const dictionaries = {
     planHome: planHome.it,
     planImport: planImport.it,
     notes: notes.it,
+    switchKind: switchKind.it,
   },
 } as const;
 

@@ -2,10 +2,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Linking, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ArticleTile } from '@/components/kitchen-notes';
 import { RecipeImage } from '@/components/recipe-cards';
+import { SwitchedUndo, SwitchSheet, type SwitchedParams } from '@/components/switch-kind';
 import { Body, Button, Eyebrow, Loading, Muted } from '@/components/ui';
 import {
   articleBody,
@@ -21,12 +22,14 @@ import { queryClient, useHouseholdRecipes } from '@/lib/household-data';
 import { fmt, useI18n } from '@/lib/i18n';
 import { backOr } from '@/lib/nav';
 import { supabase } from '@/lib/supabase';
+import { invalidateLists } from '@/lib/list-refresh';
+import { convertArticleToRecipe, type SwitchError } from '@/lib/switch-kind';
 import { localizedTitle } from '@/lib/translations';
 import { fonts, fontSize, minTapTarget, radius, screenPadding, useTheme } from '@/lib/theme';
 
 /** One Kitchen Notes article (mockups board 3 + the reel article). */
 export default function ArticleScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, switchedFrom, switchedKind, keep } = useLocalSearchParams<{ id: string } & SwitchedParams>();
   const router = useRouter();
   const { colors } = useTheme();
   const { d, locale } = useI18n();
@@ -36,6 +39,10 @@ export default function ArticleScreen() {
   const recipesQuery = useHouseholdRecipes(householdId);
   const [transcript, setTranscript] = useState<string | null | undefined>(undefined);
   const [showTranscript, setShowTranscript] = useState(false);
+  const insets = useSafeAreaInsets();
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [switchBusy, setSwitchBusy] = useState(false);
+  const [switchError, setSwitchError] = useState<SwitchError | null>(null);
 
   const articles = useMemo(() => articlesQuery.data ?? [], [articlesQuery.data]);
   const article = articles.find((a) => a.id === id);
@@ -79,6 +86,24 @@ export default function ArticleScreen() {
       const text = [v?.transcript, v?.overlay_text, v?.caption].filter((t) => t && t.trim()).join('\n\n');
       setTranscript(text || null);
     }
+  };
+
+  const confirmSwitch = async (keepArticle: boolean) => {
+    if (switchBusy) return;
+    setSwitchBusy(true);
+    setSwitchError(null);
+    const result = await convertArticleToRecipe(article.id);
+    setSwitchBusy(false);
+    if ('error' in result) {
+      setSwitchError(result.error);
+      return;
+    }
+    setSwitchOpen(false);
+    invalidateLists('library');
+    router.replace({
+      pathname: '/recipe/[id]',
+      params: { id: result.id, switchedFrom: article.id, switchedKind: 'article', keep: keepArticle ? '1' : '0' },
+    });
   };
 
   const remove = () =>
@@ -244,10 +269,36 @@ export default function ArticleScreen() {
                 )
               ) : null}
             </Pressable>
+            <View style={{ gap: 6 }}>
+              <Button
+                label={d.switchKind.saveAsRecipeInstead}
+                kind="secondary"
+                onPress={() => {
+                  setSwitchError(null);
+                  setSwitchOpen(true);
+                }}
+              />
+              <Muted style={{ textAlign: 'center' }}>{d.switchKind.saveAsRecipeHint}</Muted>
+            </View>
             <Button label={d.notes.removeArticle} kind="danger" onPress={remove} />
           </View>
         ) : null}
       </ScrollView>
+      <SwitchSheet
+        visible={switchOpen}
+        direction="toRecipe"
+        busy={switchBusy}
+        error={switchError}
+        onConfirm={(k) => void confirmSwitch(k)}
+        onClose={() => setSwitchOpen(false)}
+      />
+      <SwitchedUndo
+        params={{ switchedFrom, switchedKind, keep }}
+        newId={article.id}
+        newKind="article"
+        householdId={householdId}
+        bottom={insets.bottom + 24}
+      />
     </SafeAreaView>
   );
 }
