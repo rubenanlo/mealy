@@ -120,6 +120,43 @@ async def test_gated_page_returns_needs_review(monkeypatch):
     assert result.verbatim.kind == "url"
     assert result.verbatim.url == "https://cooking.nytimes.com/r/1"
     assert "Subscribe to continue" in (result.verbatim.page_text or "")
+    assert result.blocked is False
+
+
+DATADOME_PAGE = (
+    '<html lang="fr"><head><title>nytimes.com</title></head><body>'
+    '<p id="cmsg">Please enable JS and disable any ad blocker</p>'
+    "<script>var dd={'host':'geo.captcha-delivery.com'}</script></body></html>"
+)
+
+
+@respx.mock
+async def test_bot_wall_is_flagged_blocked(monkeypatch):
+    """NYT Cooking now answers servers with a DataDome challenge (Dec 2026)."""
+
+    async def boom(verbatim):  # pragma: no cover - must not run
+        raise AssertionError("structure_text must not be called for a bot wall")
+
+    monkeypatch.setattr(url_mod, "structure_text", boom)
+    respx.get("https://cooking.nytimes.com/r/1").mock(
+        return_value=Response(
+            403, text=DATADOME_PAGE, headers={"x-datadome": "protected", "server": "DataDome"}
+        )
+    )
+
+    result = await url_mod.ingest_url("https://cooking.nytimes.com/r/1")
+
+    assert result.canonical is None
+    assert result.blocked is True
+    assert result.verbatim.url == "https://cooking.nytimes.com/r/1"
+    assert result.verbatim.page_text is None  # the challenge page is not the recipe
+
+
+@respx.mock
+async def test_bot_wall_detected_from_page_without_headers(monkeypatch):
+    respx.get("https://example.com/r").mock(return_value=Response(429, text=DATADOME_PAGE))
+    result = await url_mod.ingest_url("https://example.com/r")
+    assert result.blocked is True
 
 
 @respx.mock

@@ -169,6 +169,18 @@ async def test_no_canonical_marks_failed_no_recipe(fake_db, monkeypatch):
     assert fake_db.updates[-1][2]["error"] == jobs.ERROR_NO_RECIPE
 
 
+async def test_blocked_site_marks_failed_site_blocked(fake_db, monkeypatch):
+    async def fake_ingest(db, job):
+        return _result(canonical=None).model_copy(update={"blocked": True})
+
+    monkeypatch.setattr(jobs, "_ingest", fake_ingest)
+    await jobs.run_capture_job("job-1", "u-1")
+
+    assert fake_db.inserts == []
+    assert fake_db.updates[-1][2]["status"] == "failed"
+    assert fake_db.updates[-1][2]["error"] == jobs.ERROR_SITE_BLOCKED
+
+
 async def test_pipeline_crash_marks_failed(fake_db, monkeypatch):
     async def fake_ingest(db, job):
         raise RuntimeError("boom")

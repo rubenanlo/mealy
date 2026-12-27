@@ -65,6 +65,7 @@ import { matchCanonical, normalizeRaw } from "@/lib/canonical";
 import {
   dismissCaptureJob,
   JOB_ERROR_NO_RECIPE,
+  JOB_ERROR_SITE_BLOCKED,
   loadActiveCaptureJobs,
   retriggerStaleJobs,
   retryCaptureJob,
@@ -1096,9 +1097,11 @@ function CaptureJobCard({
   const { d } = useI18n();
   const failed = job.status === "failed";
   const detail =
-    job.error === JOB_ERROR_NO_RECIPE || !job.error
-      ? d.library.importNoRecipe
-      : job.error;
+    job.error === JOB_ERROR_SITE_BLOCKED
+      ? d.library.importSiteBlocked
+      : job.error === JOB_ERROR_NO_RECIPE || !job.error
+        ? d.library.importNoRecipe
+        : job.error;
   return (
     <View
       style={{
@@ -1129,7 +1132,7 @@ function CaptureJobCard({
       </View>
       {failed ? (
         <View style={{ flexDirection: "row", alignItems: "center", gap: 18 }}>
-          <Muted style={{ flex: 1 }} numberOfLines={2}>
+          <Muted style={{ flex: 1 }} numberOfLines={3}>
             {detail}
           </Muted>
           {(

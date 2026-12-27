@@ -45,6 +45,8 @@ const en = {
   importingRecipe: 'Importing recipe…',
   importFailed: 'Import failed',
   importNoRecipe: 'No recipe found in that link or text.',
+  importSiteBlocked:
+    'This site blocks apps from reading it. Add it from screenshots with Photos, or paste the recipe text.',
   importRetry: 'Retry',
   importDismiss: 'Dismiss',
 };
@@ -92,6 +94,8 @@ const es: typeof en = {
   importingRecipe: 'Importando receta…',
   importFailed: 'Importación fallida',
   importNoRecipe: 'No se encontró ninguna receta en ese enlace o texto.',
+  importSiteBlocked:
+    'Esta web no deja que las apps la lean. Añádela con capturas de pantalla desde Fotos, o pega el texto de la receta.',
   importRetry: 'Reintentar',
   importDismiss: 'Descartar',
 };
@@ -139,6 +143,8 @@ const fr: typeof en = {
   importingRecipe: 'Importation de la recette…',
   importFailed: 'Échec de l’importation',
   importNoRecipe: 'Aucune recette trouvée dans ce lien ou ce texte.',
+  importSiteBlocked:
+    'Ce site empêche les applis de le lire. Ajoutez-le avec des captures d’écran via Photos, ou collez le texte de la recette.',
   importRetry: 'Réessayer',
   importDismiss: 'Ignorer',
 };
@@ -186,6 +192,8 @@ const it: typeof en = {
   importingRecipe: 'Importazione della ricetta…',
   importFailed: 'Importazione non riuscita',
   importNoRecipe: 'Nessuna ricetta trovata in quel link o testo.',
+  importSiteBlocked:
+    'Questo sito impedisce alle app di leggerlo. Aggiungilo con degli screenshot da Foto, o incolla il testo della ricetta.',
   importRetry: 'Riprova',
   importDismiss: 'Ignora',
 };

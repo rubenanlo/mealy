@@ -28,6 +28,8 @@ from .translate import TranslateRequest, translate_recipe
 MEDIA_BUCKET = "recipe-media"
 
 ERROR_NO_RECIPE = "no_recipe"
+# The site put up a bot wall (NYT Cooking's DataDome since Dec 2026).
+ERROR_SITE_BLOCKED = "site_blocked"
 
 
 def get_db() -> SupabaseDb:
@@ -283,7 +285,8 @@ async def run_capture_job(job_id: str, user_id: str, save_as: str = "auto") -> N
             await _mark(db, job_id, {"status": "done", "article_id": article_id})
             return
         if result.canonical is None:
-            await _mark(db, job_id, {"status": "failed", "error": ERROR_NO_RECIPE})
+            error = ERROR_SITE_BLOCKED if result.blocked else ERROR_NO_RECIPE
+            await _mark(db, job_id, {"status": "failed", "error": error})
             return
         recipe, source, images = recipe_rows(
             result,
