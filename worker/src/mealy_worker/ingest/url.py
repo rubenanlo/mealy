@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 import extruct
+import httpx
 import lxml.html
 from recipe_scrapers import scrape_html
 
@@ -86,6 +87,25 @@ async def _ordered_image_urls(primary: list[str], html: str) -> list[str]:
     if cover is None:
         return candidates
     return [cover, *[u for u in candidates if u != cover]]
+
+
+_BOT_WALL_MARKERS = ("captcha-delivery.com", "datadome", "cf-chl-", "challenge-platform")
+
+
+def _is_bot_wall(response: httpx.Response) -> bool:
+    """The site refused us as a bot (rather than the page being missing).
+
+    Bot-protection services answer servers with a 401/403/429 and a tiny
+    JS-challenge page. Since Dec 2026 NYT Cooking does this (DataDome).
+    """
+    if response.status_code not in (401, 403, 429):
+        return False
+    if any(h.lower().startswith("x-datadome") for h in response.headers):
+        return True
+    if response.headers.get("cf-mitigated") == "challenge":
+        return True
+    head = response.text[:5000].lower()
+    return any(marker in head for marker in _BOT_WALL_MARKERS)
 
 
 def _readable_text(html: str) -> str:
@@ -168,6 +188,14 @@ async def ingest_url(url: str, page_html: str | None = None) -> IngestResult:
         )
 
     html = response.text
+    if _is_bot_wall(response):
+        # a challenge page, not the recipe: nothing worth keeping
+        return IngestResult(
+            verbatim=Verbatim(kind="url", url=url),
+            canonical=None,
+            needs_review=True,
+            blocked=True,
+        )
     if response.status_code >= 400:
         # gated / paywalled / blocked — keep whatever text came back
         return IngestResult(

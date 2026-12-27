@@ -18,6 +18,8 @@ export type CaptureJobStatus = 'pending' | 'processing' | 'done' | 'failed';
 
 /** Worker error code for "pipeline ran but found no recipe". */
 export const JOB_ERROR_NO_RECIPE = 'no_recipe';
+/** Worker error code for "the site put up a bot wall" (e.g. NYT Cooking). */
+export const JOB_ERROR_SITE_BLOCKED = 'site_blocked';
 
 export interface CaptureJobRow {
   id: string;

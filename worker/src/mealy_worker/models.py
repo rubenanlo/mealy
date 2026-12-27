@@ -58,3 +58,6 @@ class IngestResult(BaseModel):
     image_urls: list[str] = Field(default_factory=list)
     # Reels: the account that posted it, for crediting an article written from it.
     author: str | None = None
+    # URLs: the site answered with a bot wall (e.g. DataDome) instead of the
+    # page, so nothing could be read. Lets the app say why and what to do.
+    blocked: bool = False
