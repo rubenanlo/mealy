@@ -139,6 +139,7 @@ describe('WeekPage views and select mode', () => {
     const labels = mockPick!.options.map((o) => o.label);
     expect(labels).toEqual([
       'Eating out',
+      'Time away…',
       'Save an idea',
       'Select meals',
       'Rearrange',

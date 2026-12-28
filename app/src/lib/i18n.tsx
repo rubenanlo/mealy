@@ -25,6 +25,7 @@ import { search } from '@/lib/i18n/search';
 import { switchKind } from '@/lib/i18n/switchKind';
 import { settings } from '@/lib/i18n/settings';
 import { planHome } from '@/lib/i18n/planHome';
+import { timeAway } from '@/lib/i18n/timeAway';
 import { planImport } from '@/lib/i18n/planImport';
 import { weekPage } from '@/lib/i18n/weekPage';
 import { routine } from '@/lib/i18n/routine';
@@ -70,6 +71,7 @@ export const dictionaries = {
     routine: routine.en,
     taste: taste.en,
     planHome: planHome.en,
+    timeAway: timeAway.en,
     planImport: planImport.en,
     notes: notes.en,
     switchKind: switchKind.en,
@@ -99,6 +101,7 @@ export const dictionaries = {
     routine: routine.es,
     taste: taste.es,
     planHome: planHome.es,
+    timeAway: timeAway.es,
     planImport: planImport.es,
     notes: notes.es,
     switchKind: switchKind.es,
@@ -128,6 +131,7 @@ export const dictionaries = {
     routine: routine.fr,
     taste: taste.fr,
     planHome: planHome.fr,
+    timeAway: timeAway.fr,
     planImport: planImport.fr,
     notes: notes.fr,
     switchKind: switchKind.fr,
@@ -157,6 +161,7 @@ export const dictionaries = {
     routine: routine.it,
     taste: taste.it,
     planHome: planHome.it,
+    timeAway: timeAway.it,
     planImport: planImport.it,
     notes: notes.it,
     switchKind: switchKind.it,

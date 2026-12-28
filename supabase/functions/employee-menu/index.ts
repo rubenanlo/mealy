@@ -30,6 +30,7 @@ const L10N = {
     linkNotValid: 'Link not valid',
     checkLink: 'Check the link you received.',
     meal: 'Meal',
+    awayNotice: 'The family is away from {from} to {to}. No cooking those days.',
   },
   es: {
     days: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'],
@@ -53,6 +54,7 @@ const L10N = {
     linkNotValid: 'Enlace no válido',
     checkLink: 'Revisa el enlace que recibiste.',
     meal: 'Comida',
+    awayNotice: 'La familia está de viaje del {from} al {to}. No hay que cocinar esos días.',
   },
   fr: {
     days: ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'],
@@ -76,6 +78,7 @@ const L10N = {
     linkNotValid: 'Lien non valide',
     checkLink: 'Vérifiez le lien que vous avez reçu.',
     meal: 'Repas',
+    awayNotice: 'La famille est absente du {from} au {to}. Pas de cuisine ces jours-là.',
   },
   it: {
     days: ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'],
@@ -99,6 +102,7 @@ const L10N = {
     linkNotValid: 'Link non valido',
     checkLink: 'Controlla il link che hai ricevuto.',
     meal: 'Pasto',
+    awayNotice: 'La famiglia è via dal {from} al {to}. Niente da cucinare in quei giorni.',
   },
 } as const;
 type LinkLocale = keyof typeof L10N;
@@ -117,6 +121,22 @@ function currentWeekStart(): string {
   const day = (now.getUTCDay() + 6) % 7; // Monday = 0
   const monday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - day));
   return monday.toISOString().slice(0, 10);
+}
+
+/** A YYYY-MM-DD date shifted by whole days. */
+function addDays(iso: string, days: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, (m ?? 1) - 1, (d ?? 1) + days)).toISOString().slice(0, 10);
+}
+
+/** "9 de enero" in the link's language. */
+function dayMonth(iso: string, lang: LinkLocale): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1)).toLocaleDateString(lang, {
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  });
 }
 
 /** "Semana del 28 de septiembre" — the one week this page covers. */
@@ -237,6 +257,25 @@ Deno.serve(async (req) => {
     .order('week_start');
   const planList = plans ?? [];
   const week = planList[0]?.week_start ?? currentWeekStart();
+
+  // Time away (migration 0046) touching this week. Ignored if the table
+  // isn't there yet, so the page never breaks on it.
+  const weekEnd = addDays(week, 6);
+  const { data: awayRows } = await admin
+    .from('household_time_away')
+    .select('start_date, start_slot, back_date, back_slot')
+    .eq('household_id', person.household_id)
+    .lte('start_date', weekEnd)
+    .gte('back_date', week)
+    .order('start_date');
+  const awayNotes = ((awayRows ?? []) as { start_date: string; back_date: string; back_slot: string }[])
+    // Back home for lunch on the first day of the week: nothing away this week.
+    .filter((a) => !(a.back_date === week && a.back_slot === 'lunch'))
+    .map((a) => {
+      // Last day away: the day back if they return for dinner, else the day before.
+      const last = a.back_slot === 'dinner' ? a.back_date : addDays(a.back_date, -1);
+      return t.awayNotice.replace('{from}', esc(dayMonth(a.start_date, lang))).replace('{to}', esc(dayMonth(last, lang)));
+    });
 
   let entries: {
     meal_plan_id: string;
@@ -366,6 +405,7 @@ Deno.serve(async (req) => {
   let body = `<h1>${t.mealsToCook}</h1><p class="muted">${t.forName} ${esc(
     person.name
   )} · ${esc(weekLabel(week, lang, t))}</p>`;
+  for (const note of awayNotes) body += `<p class="note">${note}</p>`;
   if (entries.length === 0) {
     body += `<hr class="hairline"><p>${t.noMeals}</p>`;
   }

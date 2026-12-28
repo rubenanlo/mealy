@@ -167,6 +167,10 @@ export function AiWeekPlanner(props: {
   planStatus: 'draft' | 'approved' | null;
   entries: PlanEntry[];
   absences: PlanAbsence[];
+  /** Absences added by time away (migration 0046): shown as away, locked, never saved. */
+  timeAway?: PlanAbsence[];
+  /** The trip's name, for step 1's note. */
+  tripName?: string | null;
   ideas: PlanIdea[];
   persons: PlannerPerson[];
   recipes: PlannerRecipe[];
@@ -201,7 +205,19 @@ export function AiWeekPlanner(props: {
   const totalSteps = employee ? 4 : 3;
 
   const [step, setStep] = useState<Step>(1);
-  const [away, setAway] = useState<AwayMap>(new Map());
+  const [awayRaw, setAway] = useState<AwayMap>(new Map());
+  /** Meals the household is away for (time away), by cell key. */
+  const tripKeys = useMemo(
+    () => new Set((props.timeAway ?? []).map((a) => cellKey(a.day, a.slot))),
+    [props.timeAway]
+  );
+  // Time away always wins: whatever step 1 changes, everyone stays out of those meals.
+  const away = useMemo<AwayMap>(() => {
+    if (tripKeys.size === 0) return awayRaw;
+    const next = new Map(awayRaw);
+    for (const key of tripKeys) next.set(key, new Set(eaterIds));
+    return next;
+  }, [awayRaw, tripKeys, eaterIds]);
   const [schoolAnswer, setSchoolAnswer] = useState<'yes' | 'no' | 'some' | null>(null);
   const [outAnswer, setOutAnswer] = useState<'no' | 'yes' | null>(null);
   const [ctx, setCtx] = useState<PlannerContext | null>(null);
@@ -813,8 +829,10 @@ export function AiWeekPlanner(props: {
     // Away marks for the days still ahead; past days keep what they had.
     const del = await supabase.from('plan_absences').delete().eq('meal_plan_id', planId).in('day', futureDays);
     if (del.error) throw new Error(del.error.message);
+    const tripRows = new Set((props.timeAway ?? []).map((a) => `${a.day}-${a.slot}-${a.person_id}`));
     const absenceRows = absencesFrom(away)
       .filter((a) => futureDays.includes(a.day))
+      .filter((a) => !tripRows.has(`${a.day}-${a.slot}-${a.person_id}`))
       .map((a) => ({ meal_plan_id: planId, ...a }));
     if (absenceRows.length > 0) {
       const ins = await supabase.from('plan_absences').insert(absenceRows);
@@ -1323,16 +1341,17 @@ export function AiWeekPlanner(props: {
             const key = cellKey(day, slot);
             const past = !futureDays.includes(day);
             const locked = lockedKeys.has(key);
+            const trip = tripKeys.has(key);
             const awaySet = away.get(key);
             const out = isGoingOut(awaySet, eaterIds);
             const meal = mealName(day, slot);
-            if (past || locked) {
+            if (past || locked || trip) {
               return (
                 <View
                   key={slot}
                   style={{ flex: 1, minHeight: 48, borderRadius: radius.card, backgroundColor: colors.bgGrouped, alignItems: 'center', justifyContent: 'center', opacity: 0.7 }}
                 >
-                  <Muted>{past ? t.past : t.planned}</Muted>
+                  <Muted>{past ? t.past : locked ? t.planned : d.timeAway.awayLocked}</Muted>
                 </View>
               );
             }
@@ -1407,8 +1426,12 @@ export function AiWeekPlanner(props: {
     </View>
   );
 
+  const tripMeals = [...tripKeys].filter((key) => futureDays.includes(Number(key.split('-')[0]))).length;
   const step1 = (
     <>
+      {tripMeals > 0 ? (
+        <Bubble>{fmt(d.timeAway.plannerNote, { n: tripMeals, name: props.tripName || d.timeAway.fallbackName })}</Bubble>
+      ) : null}
       <Bubble>{child ? fmt(t.introSchool, { name: child.name }) : t.introNoChild}</Bubble>
       {child ? (
         <>

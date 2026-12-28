@@ -16,12 +16,14 @@ import { Button, Eyebrow, LinkButton, Loading, Muted, SectionHeader, Title } fro
 import { InstructionsSheet } from '@/components/week/instructions-sheet';
 import { PastWeekSheet, type PastDay, type PastDish } from '@/components/week/past-week-sheet';
 import { Badge } from '@/components/week/sheet';
+import { TimeAwaySheet } from '@/components/week/time-away-sheet';
 import { UpNextCarousel } from '@/components/week/up-next-card';
 import { isSalad } from '@/lib/ai-week';
 import { useHousehold } from '@/lib/auth';
 import { resolveProteinCategory } from '@/lib/category';
 import { confirmDestructive, notify } from '@/lib/confirm';
 import { shareEmployeeLink } from '@/lib/employee-link';
+import { useTimeAway } from '@/lib/household-data';
 import { fmt, useI18n } from '@/lib/i18n';
 import { consumeInvalidation, invalidateLists } from '@/lib/list-refresh';
 import { buildCells, type EntryRow, type RecipeLite } from '@/lib/meal-cells';
@@ -32,6 +34,16 @@ import { copyEntriesToWeek, weekEntryCount } from '@/lib/plan-copy';
 import { carryOverNotes, tallyCounts, weekRange } from '@/lib/plan-home';
 import { supabase } from '@/lib/supabase';
 import { fonts, fontSize, minTapTarget, radius, screenPadding, tabBarClearance, useTheme } from '@/lib/theme';
+import {
+  awayCellsForWeek,
+  lastAwayMeal,
+  periodMeals,
+  periodWeeks,
+  upcomingPeriods,
+  weekAwayInfo,
+  withTimeAway,
+  type TimeAway,
+} from '@/lib/time-away';
 import { withLocalizedTitles } from '@/lib/translations';
 import { useCanonicalIndex } from '@/lib/use-canonical';
 import { splitSlot, weekProgress } from '@/lib/week-page';
@@ -96,6 +108,10 @@ export function PlanHome() {
   const [pastPlanId, setPastPlanId] = useState<string | null>(null);
   const [notesOpen, setNotesOpen] = useState(false);
   const [ideaSheetOpen, setIdeaSheetOpen] = useState(false);
+  /** Time away sheet: undefined = closed, null = new, else the period being changed. */
+  const [awayEditing, setAwayEditing] = useState<TimeAway | null | undefined>(undefined);
+  const timeAwayQuery = useTimeAway(householdId);
+  const timeAway = useMemo(() => timeAwayQuery.data ?? [], [timeAwayQuery.data]);
 
   const currentWeek = weekStart(new Date());
   const lastWeek = addWeeks(currentWeek, -1);
@@ -214,13 +230,45 @@ export function PlanHome() {
 
   // ---------- weeks ----------
   const currentEntries = useMemo(() => (currentPlan ? entriesOf(currentPlan.id) : []), [currentPlan, entriesOf]);
-  const progress = useMemo(() => weekProgress(currentEntries, absences, eaterIds), [currentEntries, absences, eaterIds]);
+  const progress = useMemo(
+    () => weekProgress(currentEntries, withTimeAway(absences, awayCellsForWeek(timeAway, currentWeek), eaterIds), eaterIds),
+    [currentEntries, absences, eaterIds, timeAway, currentWeek]
+  );
+  const comingAway = useMemo(() => upcomingPeriods(timeAway), [timeAway]);
+  const awayDate = (iso: string) => {
+    const [y, m, day] = iso.split('-').map(Number);
+    return new Date(y, m - 1, day).toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' });
+  };
+  const awayRange = (p: TimeAway) => {
+    const last = lastAwayMeal(p);
+    return fmt(d.timeAway.range, {
+      start: awayDate(p.start_date),
+      startSlot: slotLabel(p.start_slot).toLowerCase(),
+      end: awayDate(last.date),
+      endSlot: slotLabel(last.slot).toLowerCase(),
+    });
+  };
+  /** "Away Sat–Sun · Ski trip" under a week row. */
+  const awayLine = (week: string) => {
+    const info = weekAwayInfo(timeAway, week);
+    if (!info) return null;
+    const name = info.period.label || d.timeAway.fallbackName;
+    if (info.full) return fmt(d.timeAway.awayWeek, { name });
+    const dayShort = (day: number) => dayDate(week, day).toLocaleDateString(locale, { weekday: 'short' });
+    const days = info.firstDay === info.lastDay ? dayShort(info.firstDay) : `${dayShort(info.firstDay)}–${dayShort(info.lastDay)}`;
+    return fmt(d.timeAway.awaySome, { days, name });
+  };
   const futureWeeks = useMemo(() => {
     const weeks = new Set<string>([addWeeks(currentWeek, 1)]);
     for (const p of plans) if (p.week_start > currentWeek) weeks.add(p.week_start);
     for (const w of ideasByWeek.keys()) if (w > currentWeek) weeks.add(w);
+    // Weeks with time away in the next month and a half, so the trip shows in the list.
+    const horizon = addWeeks(currentWeek, 6);
+    for (const p of timeAway) {
+      for (const w of periodWeeks(p, weekStart)) if (w > currentWeek && w <= horizon) weeks.add(w);
+    }
     return [...weeks].sort();
-  }, [plans, ideasByWeek, currentWeek]);
+  }, [plans, ideasByWeek, currentWeek, timeAway]);
   const weekRowLabel = (week: string) => {
     const name =
       week === currentWeek ? d.plan.thisWeek : week === addWeeks(currentWeek, 1) ? d.plan.nextWeek : null;
@@ -476,6 +524,38 @@ export function PlanHome() {
               {chevron}
             </Pressable>
 
+            {/* Time away: dates the whole family is away, so nothing is planned */}
+            <View style={{ gap: 8 }}>
+              <SectionHeader title={d.timeAway.section} linkLabel={d.timeAway.add} onLinkPress={() => setAwayEditing(null)} />
+              {comingAway.map((p) => (
+                <Pressable
+                  key={p.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${p.label || d.timeAway.fallbackName}. ${awayRange(p)}. ${d.timeAway.edit}`}
+                  onPress={() => setAwayEditing(p)}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    minHeight: 56,
+                    padding: 14,
+                    borderRadius: radius.card * 1.5,
+                    backgroundColor: pressed ? colors.cardPressed : `${colors.spineFish}22`,
+                  })}
+                >
+                  <Ionicons name="briefcase-outline" size={22} color={colors.spineFish} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    {rowTitle(p.label || d.timeAway.fallbackName)}
+                    <Text style={{ color: colors.text, fontFamily: fonts.ui, fontSize: fontSize.meta }}>
+                      {`${awayRange(p)} · ${d.timeAway.everyone}`}
+                    </Text>
+                    <Muted>{fmt(d.timeAway.mealsAway, { n: periodMeals(p) })}</Muted>
+                  </View>
+                  {chevron}
+                </Pressable>
+              ))}
+            </View>
+
             {/* Weeks */}
             <View style={{ gap: 8 }}>
               <SectionHeader title={t.weeks} linkLabel={t.newWeek} onLinkPress={() => newWeek()} />
@@ -509,6 +589,8 @@ export function PlanHome() {
                     />
                   </View>
                 ) : null}
+                {awayLine(currentWeek) ? <Muted>{awayLine(currentWeek)}</Muted> : null}
+                {progress.total === 0 && awayLine(currentWeek) ? null : (
                 <Muted>
                   {progress.planned === 0
                     ? t.weekEmpty
@@ -520,6 +602,7 @@ export function PlanHome() {
                         })
                       : fmt(t.allPlanned, { total: progress.total })}
                 </Muted>
+                )}
               </Pressable>
               {futureWeeks.map((week) => {
                 const plan = plans.find((p) => p.week_start === week);
@@ -539,7 +622,10 @@ export function PlanHome() {
                   >
                     <View style={{ flex: 1, gap: 2 }}>
                       {rowTitle(weekRowLabel(week))}
-                      <Muted>{sub.length > 0 ? sub.join(' · ') : t.weekEmpty}</Muted>
+                      {sub.length > 0 || !awayLine(week) ? (
+                        <Muted>{sub.length > 0 ? sub.join(' · ') : t.weekEmpty}</Muted>
+                      ) : null}
+                      {awayLine(week) ? <Muted>{awayLine(week)}</Muted> : null}
                     </View>
                     {chevron}
                   </Pressable>
@@ -759,6 +845,18 @@ export function PlanHome() {
         />
       ) : null}
 
+      <TimeAwaySheet
+        visible={awayEditing !== undefined}
+        householdId={householdId}
+        editing={awayEditing ?? null}
+        periods={timeAway}
+        employeeName={employee?.name ?? null}
+        onClose={() => setAwayEditing(undefined)}
+        onSaved={() => {
+          setAwayEditing(undefined);
+          void load();
+        }}
+      />
       <IdeaSheet
         visible={ideaSheetOpen}
         initialWeek={addWeeks(currentWeek, 1)}
