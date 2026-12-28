@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -39,7 +39,13 @@ import {
   parseIsoDate,
   planRows,
   splitByPerson,
-  startChoices,
+  cellKey,
+  clashingDrafts,
+  defaultWeekChoice,
+  keptCells,
+  plannedCells,
+  weekStartChoices,
+  type PlannedWeek,
   type DraftDish,
   type DraftIdea,
   type DraftMeal,
@@ -117,7 +123,17 @@ export default function ImportPlanScreen() {
   const [persons, setPersons] = useState<Person[]>([]);
   const [recipes, setRecipes] = useState<RecipeLite[]>([]);
   const [memory, setMemory] = useState<RememberedMatch[]>([]);
-  const [existing, setExisting] = useState(0);
+  /** The "Which week?" sheet: pick a week, then confirm when it has meals. */
+  const [weekSheet, setWeekSheet] = useState<'pick' | 'confirm' | null>(null);
+  const [weekPick, setWeekPick] = useState<number | null>(null);
+  /** The week chosen for the plan (0 this week, 1 next, 2 after). */
+  const [weekChosen, setWeekChosen] = useState<number | null>(null);
+  /** What is already planned in the weeks the plan could go to, by cell; null while loading. */
+  const [planned, setPlanned] = useState<Map<string, string> | null>(null);
+  /** Cells kept as they are ("Keep them"); empty when overwriting. */
+  const [kept, setKept] = useState<Set<string>>(new Set());
+  /** Bumped on each read, so closing the sheet mid-read drops the late reply. */
+  const readRun = useRef(0);
   const [editKey, setEditKey] = useState<string | null>(null);
   /** The second, third… dish of a split meal being fixed (extras index). */
   const [editExtra, setEditExtra] = useState<{ key: string; index: number } | null>(null);
@@ -165,32 +181,74 @@ export default function ImportPlanScreen() {
   const recipeById = useMemo(() => new Map(recipes.map((r) => [r.id, r])), [recipes]);
   const nameOf = (id: string) => persons.find((p) => p.id === id)?.name ?? '';
 
-  const rebuild = (nextMeals: ImportedMeal[], startIso: string) => {
+  const draftsFor = (nextMeals: readonly ImportedMeal[], startIso: string) => {
     const schoolChild = findSchoolChild(persons);
-    setDrafts(
-      buildDrafts(nextMeals, {
+    return buildDrafts(nextMeals, {
         start: parseIsoDate(startIso),
         memory: new Map(memory.map((m) => [m.phrase, m])),
         recipeIds: new Set(recipes.map((r) => r.id)),
         persons,
         schoolChildId: schoolChild?.id ?? null,
         schoolDays: SCHOOL_LUNCH_DAYS,
-      })
-    );
+      });
   };
 
   const firstMeal = useMemo(
     () => [...meals].sort((a, b) => a.day_index - b.day_index)[0] ?? null,
     [meals]
   );
-  const choices = useMemo(() => (firstMeal ? startChoices(firstMeal.weekday, new Date()) : []), [firstMeal]);
+
+  // The three weeks the sheet offers, with the drafts each would give.
+  const weekOptions = useMemo(() => {
+    if (!firstMeal || persons.length === 0) return [];
+    return weekStartChoices(firstMeal.weekday, new Date()).map((w) => ({ ...w, drafts: draftsFor(meals, w.start) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstMeal, meals, persons, memory, recipes]);
+
+  // What is already planned in those weeks (dishes and eating out), read once per plan.
+  const optionWeeks = useMemo(
+    () => [...new Set(weekOptions.flatMap((w) => draftWeeks(w.drafts)))].sort(),
+    [weekOptions]
+  );
+  useEffect(() => {
+    if (optionWeeks.length === 0) return;
+    let cancelled = false;
+    setPlanned(null);
+    (async () => {
+      const { data } = await supabase
+        .from('meal_plans')
+        .select('week_start, plan_entries(day, slot, position, recipe_id, custom_title), plan_absences(day, slot)')
+        .eq('household_id', householdId)
+        .in('week_start', optionWeeks);
+      if (cancelled) return;
+      setPlanned(plannedCells((data as PlannedWeek[] | null) ?? [], (id) => recipeById.get(id)?.title ?? null, t.eatingOut));
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [optionWeeks.join(','), householdId]);
+
+  const clashCounts = useMemo(
+    () => (planned ? weekOptions.map((w) => clashingDrafts(w.drafts, planned).length) : null),
+    [weekOptions, planned]
+  );
+
+  // Preselect a week once the counts are in.
+  useEffect(() => {
+    if (weekSheet === 'pick' && weekPick === null && firstMeal && clashCounts) {
+      setWeekPick(weekChosen ?? defaultWeekChoice(firstMeal.weekday, new Date(), clashCounts));
+    }
+  }, [weekSheet, weekPick, weekChosen, firstMeal, clashCounts]);
 
   const read = async () => {
     setError(null);
     setPhase('reading');
+    const run = ++readRun.current;
     let source = text;
     if (tab === 'shots') {
       const transcribed = await aiPlanText(shots);
+      if (run !== readRun.current) return;
       if (!transcribed) {
         setError(t.readFailed);
         setPhase('input');
@@ -199,6 +257,11 @@ export default function ImportPlanScreen() {
       source = transcribed;
       setText(transcribed);
     }
+    // Ask for the week while it reads (shown only once there are meals).
+    setWeekChosen(null);
+    setWeekPick(null);
+    setKept(new Set());
+    setWeekSheet('pick');
     const reply = await aiImportPlan({
       text: source.slice(0, 6000),
       language: locale,
@@ -206,21 +269,14 @@ export default function ImportPlanScreen() {
       recipes: recipes.map((r) => ({ id: r.id, title: r.original === r.title ? r.title : `${r.original} / ${r.title}` })),
       remembered: memory.map((m) => ({ phrase: m.phrase, recipe_id: m.recipe_id, title: m.custom_title })),
     });
-    if (!reply) {
-      setError(t.readFailed);
+    if (run !== readRun.current) return;
+    if (!reply || (reply.meals.length === 0 && reply.ideas.length === 0)) {
+      setWeekSheet(null);
+      setError(reply ? t.nothingFound : t.readFailed);
       setPhase('input');
       return;
     }
-    if (reply.meals.length === 0 && reply.ideas.length === 0) {
-      setError(t.nothingFound);
-      setPhase('input');
-      return;
-    }
-    const first = [...reply.meals].sort((a, b) => a.day_index - b.day_index)[0];
-    const startIso = first ? startChoices(first.weekday, new Date())[0] : isoDate(new Date());
     setMeals(reply.meals);
-    setStart(startIso);
-    rebuild(reply.meals, startIso);
     setRawIdeas(reply.ideas);
     setIdeaChoice(0);
     setIdeas(
@@ -230,39 +286,45 @@ export default function ImportPlanScreen() {
         new Set(recipes.map((r) => r.id))
       )
     );
+    if (reply.meals.length === 0) {
+      // Only ideas: there is no week to pick.
+      setWeekSheet(null);
+      setStart(isoDate(new Date()));
+      setDrafts([]);
+      setPhase('preview');
+    }
+  };
+
+  /** Use the picked week; `keep` leaves the meals already planned there as they are. */
+  const applyWeek = (index: number, keep: boolean) => {
+    const option = weekOptions[index];
+    if (!option) return;
+    setStart(option.start);
+    setDrafts(option.drafts);
+    setKept(keep && planned ? keptCells(option.drafts, planned) : new Set());
+    setWeekChosen(index);
+    setWeekSheet(null);
     setPhase('preview');
   };
 
-  const pickStart = (iso: string) => {
-    setStart(iso);
-    rebuild(meals, iso);
+  const continueWeek = () => {
+    if (weekPick === null || !clashCounts) return;
+    if (clashCounts[weekPick] > 0) setWeekSheet('confirm');
+    else applyWeek(weekPick, false);
   };
 
-  // How many meals already planned in the cells the import fills (they get replaced).
-  useEffect(() => {
-    if (phase !== 'preview' || drafts.length === 0) return;
-    let cancelled = false;
-    const weeks = planRows(drafts, eaterIds);
-    (async () => {
-      const { data } = await supabase
-        .from('meal_plans')
-        .select('week_start, plan_entries(day, slot)')
-        .eq('household_id', householdId)
-        .in('week_start', draftWeeks(drafts));
-      if (cancelled) return;
-      let n = 0;
-      for (const plan of (data ?? []) as { week_start: string; plan_entries: { day: number; slot: MealSlot }[] }[]) {
-        const cells = weeks.find((w) => w.week === plan.week_start)?.cells ?? [];
-        const filled = new Set(cells.map((c) => `${c.day}-${c.slot}`));
-        const mains = new Set(plan.plan_entries.map((e) => `${e.day}-${e.slot}`));
-        n += [...mains].filter((k) => filled.has(k)).length;
-      }
-      setExisting(n);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [phase, drafts, eaterIds, householdId]);
+  const closeWeekSheet = () => {
+    setWeekSheet(null);
+    if (phase === 'reading') {
+      // Stop waiting for the read and go back to the message.
+      readRun.current++;
+      setPhase('input');
+    }
+  };
+
+  const isKept = (draft: DraftMeal) => kept.has(cellKey(draft.week, draft.day, draft.slot));
+  // Meals already planned that this import replaces (the rest are kept).
+  const existing = planned ? clashingDrafts(drafts, planned).filter((x) => !isKept(x)).length : 0;
 
   const ideaWeeks = useMemo(
     () => (start ? ideaWeekChoices(rawIdeas, drafts, parseIsoDate(start)) : null),
@@ -283,7 +345,10 @@ export default function ImportPlanScreen() {
   const save = async (mode: 'approve' | 'draft') => {
     setSaving(mode);
     try {
-      const weeks = planRows(drafts, eaterIds);
+      const weeks = planRows(
+        drafts.filter((x) => !isKept(x)),
+        eaterIds
+      );
       let ideaCount = 0;
       if (ideaWeek && ideasOn > 0) {
         const { data: had } = await supabase
@@ -431,8 +496,11 @@ export default function ImportPlanScreen() {
     parseIsoDate(iso).toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
   const slotLabel = (slot: MealSlot) => (slot === 'lunch' ? d.common.lunch : d.common.dinner);
 
-  const counted = drafts.filter((x) => x.kind !== 'empty');
-  const checks = drafts.filter((x) => checkReason(x) !== null).length;
+  const counted = drafts.filter((x) => x.kind !== 'empty' && !isKept(x));
+  const checks = drafts.filter((x) => !isKept(x) && checkReason(x) !== null).length;
+  const weekLabel = (index: number) => [t.weekThis, t.weekNext, t.weekAfter][index] ?? '';
+  const rangeOf = (list: readonly DraftMeal[]) =>
+    list.length > 0 ? `${shortDate(list[0].date)} – ${shortDate(list[list.length - 1].date)}` : '';
 
   // ---- Input ---------------------------------------------------------------
 
@@ -687,7 +755,41 @@ export default function ImportPlanScreen() {
     );
   };
 
+  /** A meal already planned in the week that the family chose to keep: shown, not saved. */
+  const keptCard = (draft: DraftMeal) => (
+    <View
+      key={draft.key}
+      style={{ flexDirection: 'row', gap: 8, marginHorizontal: 4, paddingHorizontal: 8, paddingVertical: 10, opacity: 0.6 }}
+    >
+      <Text
+        style={{
+          width: 62,
+          color: colors.textMuted,
+          fontFamily: fonts.uiSemi,
+          fontSize: fontSize.eyebrow,
+          letterSpacing: 0.8,
+          textTransform: 'uppercase',
+          paddingTop: 3,
+        }}
+      >
+        {slotLabel(draft.slot)}
+      </Text>
+      <View style={{ flex: 1, gap: 2, minWidth: 0 }}>
+        <Text style={{ color: colors.text, fontFamily: fonts.uiMedium, fontSize: fontSize.base, lineHeight: 21 }}>
+          {planned?.get(cellKey(draft.week, draft.day, draft.slot)) || t.kept}
+        </Text>
+        <Muted>{t.kept}</Muted>
+        {draft.source ? (
+          <Text style={{ color: colors.textMuted, fontFamily: fonts.ui, fontSize: fontSize.eyebrow, fontStyle: 'italic', textDecorationLine: 'line-through' }}>
+            “{draft.source}”
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+
   const mealCard = (draft: DraftMeal) => {
+    if (isKept(draft)) return keptCard(draft);
     const reason = checkReason(draft);
     const split = draft.kind === 'dish' && draft.main && draft.extras.length > 0 && reason !== 'split';
     const people = dishPeople(draft, eaterIds);
@@ -977,15 +1079,44 @@ export default function ImportPlanScreen() {
           {tag(fmt(t.ready, { n: drafts.length - checks }), 'recipe', 'ready')}
           {checks > 0 ? tag(fmt(t.toCheck, { n: checks }), 'check', 'check') : null}
         </View>
-        {choices.length > 0 ? (
-          <View style={{ gap: 6 }}>
-            <Eyebrow>{t.startsOn.toUpperCase()}</Eyebrow>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {choices.map((iso) => (
-                <Pill key={iso} label={shortDate(iso)} selected={iso === start} onPress={() => pickStart(iso)} />
-              ))}
+        {weekChosen !== null && meals.length > 0 ? (
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 10,
+              paddingVertical: 10,
+              paddingHorizontal: 14,
+              borderRadius: 14,
+              backgroundColor: colors.bgGrouped,
+            }}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <Eyebrow>{weekLabel(weekChosen).toUpperCase()}</Eyebrow>
+              <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.base }}>{rangeOf(drafts)}</Text>
+              {kept.size > 0 ? (
+                <Muted>{kept.size === 1 ? t.keepingNoteOne : fmt(t.keepingNote, { n: kept.size })}</Muted>
+              ) : null}
             </View>
-            {firstMeal ? <Muted>{fmt(t.startsHint, { word: firstMeal.day_word })}</Muted> : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.changeWeekA11y}
+              onPress={() => {
+                setWeekPick(weekChosen);
+                setWeekSheet('pick');
+              }}
+              style={({ pressed }) => ({
+                minHeight: minTapTarget,
+                paddingHorizontal: 14,
+                borderRadius: minTapTarget / 2,
+                borderWidth: 1,
+                borderColor: colors.text,
+                justifyContent: 'center',
+                opacity: pressed ? 0.7 : 1,
+              })}
+            >
+              <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.small }}>{t.changeWeek}</Text>
+            </Pressable>
           </View>
         ) : null}
       </View>
@@ -1121,6 +1252,111 @@ export default function ImportPlanScreen() {
             <Button label={readLabel} onPress={() => void read()} disabled={!canRead || persons.length === 0} />
           )}
         </View>
+      ) : null}
+
+      {weekSheet === 'pick' ? (
+        <WeekSheet
+          visible
+          onClose={closeWeekSheet}
+          title={t.weekTitle}
+          subtitle={
+            firstMeal && weekOptions[0]
+              ? fmt(t.weekSub, { word: firstMeal.day_word, n: new Set(weekOptions[0].drafts.map((x) => x.date)).size })
+              : t.reading
+          }
+          footer={
+            <Button
+              label={clashCounts && weekOptions.length > 0 ? t.weekContinue : t.reading}
+              onPress={continueWeek}
+              disabled={!clashCounts || weekOptions.length === 0 || weekPick === null}
+            />
+          }
+        >
+          <View style={{ gap: 10 }}>
+            {[0, 1, 2].map((index) => {
+              const option = weekOptions[index];
+              const n = clashCounts?.[index];
+              const on = weekPick === index;
+              return (
+                <Pressable
+                  key={index}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: on, disabled: !option }}
+                  disabled={!option}
+                  onPress={() => setWeekPick(index)}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 12,
+                    minHeight: 64,
+                    paddingHorizontal: 14,
+                    borderRadius: 14,
+                    borderWidth: on ? 2 : 1,
+                    borderColor: on ? colors.text : colors.border,
+                    backgroundColor: pressed ? colors.cardPressed : colors.bg,
+                  })}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      borderWidth: on ? 6 : 2,
+                      borderColor: on ? colors.text : colors.textMuted,
+                    }}
+                  />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.base }}>{weekLabel(index)}</Text>
+                    {option ? <Muted>{rangeOf(option.drafts)}</Muted> : null}
+                  </View>
+                  {n === undefined
+                    ? null
+                    : n === 0
+                      ? tag(t.weekEmpty, 'recipe', `w${index}`)
+                      : tag(n === 1 ? t.weekPlannedOne : fmt(t.weekPlanned, { n }), 'check', `w${index}`)}
+                </Pressable>
+              );
+            })}
+          </View>
+        </WeekSheet>
+      ) : null}
+
+      {weekSheet === 'confirm' && weekPick !== null && weekOptions[weekPick] && planned ? (
+        (() => {
+          const option = weekOptions[weekPick];
+          const clashes = clashingDrafts(option.drafts, planned);
+          return (
+            <WeekSheet
+              visible
+              onClose={closeWeekSheet}
+              title={clashes.length === 1 ? t.clashTitleOne : fmt(t.clashTitle, { n: clashes.length })}
+              subtitle={fmt(t.clashSub, { range: rangeOf(option.drafts) })}
+              footer={
+                <>
+                  <Button label={t.overwrite} onPress={() => applyWeek(weekPick, false)} />
+                  <Button kind="secondary" label={t.keepPlanned} onPress={() => applyWeek(weekPick, true)} />
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => setWeekSheet('pick')}
+                    style={{ minHeight: minTapTarget, alignItems: 'center', justifyContent: 'center' }}
+                  >
+                    <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.small, textDecorationLine: 'underline' }}>
+                      {t.otherWeek}
+                    </Text>
+                  </Pressable>
+                </>
+              }
+            >
+              <View style={{ backgroundColor: colors.bgGrouped, borderRadius: 14, paddingVertical: 10, paddingHorizontal: 14, gap: 6 }}>
+                {clashes.map((x) => (
+                  <Text key={x.key} style={{ color: colors.text, fontFamily: fonts.ui, fontSize: fontSize.small }}>
+                    {`${dayLabel(x.date)} · ${slotLabel(x.slot)} · ${planned.get(cellKey(x.week, x.day, x.slot)) ?? ''}`}
+                  </Text>
+                ))}
+              </View>
+            </WeekSheet>
+          );
+        })()
       ) : null}
 
       {editing ? (
