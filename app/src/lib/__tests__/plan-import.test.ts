@@ -17,6 +17,12 @@ import {
   nextDateFor,
   planRows,
   startChoices,
+  weekStartChoices,
+  defaultWeekChoice,
+  plannedCells,
+  clashingDrafts,
+  keptCells,
+  cellKey,
   type DraftMeal,
   type ImportedIdea,
   type ImportedMeal,
@@ -323,5 +329,58 @@ describe('different dishes for different people', () => {
     const fixed = setExtraDish(draft, 0, omelette);
     expect([fixed.main?.title, fixed.extras[0].dish.title]).toEqual(['Bacallà en papillot', 'Truita de patates']);
     expect(setExtraDish(draft, 0, null).extras).toEqual([]);
+  });
+});
+
+describe('which week to import into', () => {
+  // Monday 28 Dec 2026.
+  const monday = new Date(2026, 11, 28);
+
+  it('offers this week, next week and the week after from the plan\'s first weekday', () => {
+    expect(weekStartChoices(3, monday)).toEqual([
+      { offset: 0, start: '2026-12-31' },
+      { offset: 1, start: '2027-01-07' },
+      { offset: 2, start: '2027-01-14' },
+    ]);
+  });
+
+  it('preselects the week the day next falls in, or the first empty one after it', () => {
+    expect(defaultWeekChoice(3, monday, [0, 0, 0])).toBe(0);
+    // Saturday: Thursday has passed, so next week.
+    expect(defaultWeekChoice(3, new Date(2027, 0, 2), [0, 0, 0])).toBe(1);
+    expect(defaultWeekChoice(3, monday, [4, 0, 0])).toBe(1);
+    expect(defaultWeekChoice(3, monday, [4, 2, 1])).toBe(0);
+  });
+
+  it('reads what is planned per cell and finds the clashes', () => {
+    const planned = plannedCells(
+      [
+        {
+          week_start: '2026-12-28',
+          plan_entries: [
+            { day: 3, slot: 'lunch', position: 1, recipe_id: null, custom_title: 'Salad' },
+            { day: 3, slot: 'lunch', position: 0, recipe_id: 'r1', custom_title: null },
+          ],
+          plan_absences: [
+            { day: 3, slot: 'lunch' },
+            { day: 4, slot: 'dinner' },
+          ],
+        },
+      ],
+      (id) => (id === 'r1' ? 'Paella' : null),
+      'Eating out'
+    );
+    expect(planned.get(cellKey('2026-12-28', 3, 'lunch'))).toBe('Paella');
+    expect(planned.get(cellKey('2026-12-28', 4, 'dinner'))).toBe('Eating out');
+
+    const base = { date: '', week: '2026-12-28', source: '', main: null, sides: [], extras: [], awayIds: [], employeePart: null, employeeWhole: false, options: [], note: null, missing: false };
+    const drafts = [
+      { ...base, key: 'a', day: 3, slot: 'lunch', kind: 'dish' },
+      { ...base, key: 'b', day: 3, slot: 'dinner', kind: 'dish' },
+      { ...base, key: 'c', day: 4, slot: 'dinner', kind: 'empty', missing: true },
+    ] as DraftMeal[];
+    expect(clashingDrafts(drafts, planned).map((d) => d.key)).toEqual(['a']);
+    // Keeping also covers a slot the message left empty.
+    expect([...keptCells(drafts, planned)]).toEqual([cellKey('2026-12-28', 3, 'lunch'), cellKey('2026-12-28', 4, 'dinner')]);
   });
 });
