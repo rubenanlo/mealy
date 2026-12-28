@@ -5,6 +5,7 @@ import { useCallback, useRef } from 'react';
 import type { RecipeListItem } from '@/components/recipe-cards';
 import { supabase } from '@/lib/supabase';
 import type { MealSlot } from '@/lib/plan';
+import type { TimeAway } from '@/lib/time-away';
 
 /**
  * Household data several tabs need (the recipe library, people, plan
@@ -34,6 +35,7 @@ export const householdKeys = {
   persons: (householdId: string) => ['household', householdId, 'persons'] as const,
   planHistory: (householdId: string) => ['household', householdId, 'plan-history'] as const,
   ratings: (householdId: string) => ['household', householdId, 'ratings'] as const,
+  timeAway: (householdId: string) => ['household', householdId, 'time-away'] as const,
 };
 
 type Translation = {
@@ -171,6 +173,33 @@ export function useRecipeRatings(householdId: string) {
 /** Mark ratings dirty after a recipe is rated. */
 export function markRatingsChanged(): void {
   void queryClient.invalidateQueries({ queryKey: ['household'], predicate: isKey('ratings') });
+}
+
+/**
+ * The household's time away (migration 0046). Failure-tolerant like ratings:
+ * on a database without the table, the app plans as if nobody is away.
+ */
+async function fetchTimeAway(householdId: string): Promise<TimeAway[]> {
+  const { data, error } = await supabase
+    .from('household_time_away')
+    .select('id, label, start_date, start_slot, back_date, back_slot')
+    .eq('household_id', householdId)
+    .order('start_date');
+  if (error) return [];
+  return (data as TimeAway[]) ?? [];
+}
+
+export function useTimeAway(householdId: string) {
+  return useQuery({
+    queryKey: householdKeys.timeAway(householdId),
+    queryFn: () => fetchTimeAway(householdId),
+    enabled: !!householdId,
+  });
+}
+
+/** Mark time away dirty after it is added, changed or removed. */
+export function markTimeAwayChanged(): void {
+  void queryClient.invalidateQueries({ queryKey: ['household'], predicate: isKey('time-away') });
 }
 
 export function usePlanHistory(householdId: string) {

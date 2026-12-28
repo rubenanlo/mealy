@@ -31,9 +31,10 @@ import { MealSheet, type DishActions, type MealPatch, type SheetDish } from '@/c
 import { DeleteWeekSheet } from '@/components/week/delete-week-sheet';
 import { ReviewSheet, type ReviewItem } from '@/components/week/review-sheet';
 import { Badge, Pill } from '@/components/week/sheet';
+import { TimeAwaySheet } from '@/components/week/time-away-sheet';
 import { findSchoolChild, isSalad, sideSuggestions } from '@/lib/ai-week';
 import { useHousehold } from '@/lib/auth';
-import { useHouseholdPersons, useHouseholdRecipes, usePlanHistory, useRefetchOnFocus } from '@/lib/household-data';
+import { useHouseholdPersons, useHouseholdRecipes, usePlanHistory, useRefetchOnFocus, useTimeAway } from '@/lib/household-data';
 import type { AutoCandidate } from '@/lib/auto-plan';
 import { matchCanonical, normalizeRaw } from '@/lib/canonical';
 import { looksLikeDessert, resolveProteinCategory, type ProteinCategory } from '@/lib/category';
@@ -79,10 +80,12 @@ import {
   fonts,
   fontSize,
   minTapTarget,
+  radius,
   screenPadding,
   tabBarClearance,
   useTheme,
 } from '@/lib/theme';
+import { awayCellsForWeek, lastAwayMeal, withTimeAway, withoutAwayChanges, type TimeAway } from '@/lib/time-away';
 import { withLocalizedTitles } from '@/lib/translations';
 import { useCanonicalIndex } from '@/lib/use-canonical';
 import { weekDeleteSummary } from '@/lib/week-delete';
@@ -188,7 +191,8 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
 
   const [plan, setPlan] = useState<MealPlanRow | null>(null);
   const [entries, setEntries] = useState<PlanEntry[]>([]);
-  const [absences, setAbsences] = useState<PlanAbsence[]>([]);
+  /** Eating-out marks saved for this week (plan_absences); `absences` below adds time away. */
+  const [planAbsences, setAbsences] = useState<PlanAbsence[]>([]);
   const [ideas, setIdeas] = useState<PlanIdea[]>([]);
   const [loadedWeek, setLoadedWeek] = useState<string | null>(null);
   // Shared with the library and search (lib/household-data): cached across
@@ -340,6 +344,17 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   const eaterIds = useMemo(() => eaters.map((p) => p.id), [eaters]);
   const employee = persons.find((p) => p.is_employee) ?? null;
   const schoolChild = useMemo(() => findSchoolChild(persons), [persons]);
+  // Time away (migration 0046): every eater is out for those meals, so
+  // planning, counts and the AI planner skip them. Never saved as absences.
+  const timeAwayQuery = useTimeAway(householdId);
+  useRefetchOnFocus(timeAwayQuery);
+  const timeAway = useMemo(() => timeAwayQuery.data ?? [], [timeAwayQuery.data]);
+  const awayCells = useMemo(() => awayCellsForWeek(timeAway, weekIso), [timeAway, weekIso]);
+  const absences = useMemo(() => withTimeAway(planAbsences, awayCells, eaterIds), [planAbsences, awayCells, eaterIds]);
+  /** Absences time away adds (not in plan_absences). */
+  const awayAdded = useMemo(() => absences.slice(planAbsences.length), [absences, planAbsences]);
+  /** Time away sheet: undefined = closed, null = new (this week picked), else the period. */
+  const [awayEditing, setAwayEditing] = useState<TimeAway | null | undefined>(undefined);
   const isPastWeek = weekIso < currentWeek;
   const loaded = loadedWeek === weekIso && !!recipesQuery.data && !!personsQuery.data;
   const todayIndex = Array.from({ length: 7 }, (_, day) => day).findIndex(
@@ -920,12 +935,14 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
     invalidateLists('plan', 'groceries');
   };
 
-  const applyAway = async (changes: AwayChange[]) => {
+  const applyAway = async (all: AwayChange[]) => {
+    // Away meals belong to the trip, not to the eating-out marks.
+    const changes = withoutAwayChanges(all, awayCells);
     if (changes.length === 0) return;
     const key = (a: { day: number; slot: MealSlot; personId?: string; person_id?: string }) =>
       `${a.day}-${a.slot}-${a.personId ?? a.person_id}`;
-    const before = absences;
-    let next = [...absences];
+    const before = planAbsences;
+    let next = [...planAbsences];
     for (const c of changes) {
       next = next.filter((a) => key(a) !== key(c));
       if (c.away) next.push({ day: c.day, slot: c.slot, person_id: c.personId });
@@ -1685,7 +1702,32 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
   const showBar = view === 'week' && !pickMode && (showFill || (showReview && !approved));
   /** One primary action: AI while several meals are open, then the review. */
   const fillPrimary = showFill && (open.length >= 3 || !showReview);
-  const outPeople = new Set(absences.map((a) => a.person_id).filter((id) => eaterIds.includes(id))).size;
+  const outPeople = new Set(planAbsences.map((a) => a.person_id).filter((id) => eaterIds.includes(id))).size;
+  /** The trip this week is part of (first one, if several). */
+  const weekTrip = awayCells[0]?.period ?? null;
+  const tripLine = (() => {
+    if (!weekTrip) return '';
+    const name = (iso: string) => {
+      const [y, m, day] = iso.split('-').map(Number);
+      return new Date(y, m - 1, day).toLocaleDateString(locale, { weekday: 'short', month: 'short', day: 'numeric' });
+    };
+    const slot = (s: MealSlot) => (s === 'lunch' ? d.common.lunch : d.common.dinner).toLowerCase();
+    const weekEnd = addWeeks(weekIso, 1);
+    const startsHere = weekTrip.start_date >= weekIso;
+    const endsHere = weekTrip.back_date < weekEnd;
+    if (startsHere && endsHere) {
+      const last = lastAwayMeal(weekTrip);
+      return fmt(d.timeAway.range, {
+        start: name(weekTrip.start_date),
+        startSlot: slot(weekTrip.start_slot),
+        end: name(last.date),
+        endSlot: slot(last.slot),
+      });
+    }
+    if (startsHere) return fmt(d.timeAway.awayFrom, { date: name(weekTrip.start_date), slot: slot(weekTrip.start_slot) });
+    if (endsHere) return fmt(d.timeAway.awayUntil, { date: name(weekTrip.back_date), slot: slot(weekTrip.back_slot) });
+    return d.timeAway.awayWhole;
+  })();
   /** The week's ··· menu (design A, 2026-11-25): eating out, ideas, copy, import, delete. */
   const openMenu = (e?: GestureResponderEvent) =>
     pickOption({
@@ -1701,6 +1743,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               },
             ]
           : []),
+        ...(!isPastWeek ? [{ label: d.timeAway.menuRow, onPress: () => setAwayEditing(weekTrip) }] : []),
         { label: t.menuSaveIdea, onPress: () => setIdeaSheetOpen(true) },
         ...(!isPastWeek && entries.length > 0
           ? [
@@ -2000,6 +2043,41 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               ) : null}
             </View>
 
+            {weekTrip ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                  paddingVertical: 10,
+                  paddingLeft: 14,
+                  paddingRight: 4,
+                  borderRadius: radius.card * 1.5,
+                  backgroundColor: `${colors.spineFish}22`,
+                }}
+              >
+                <Ionicons name="briefcase-outline" size={22} color={colors.spineFish} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={{ color: colors.text, fontFamily: fonts.displaySemi, fontSize: fontSize.cardTitle }}>
+                    {weekTrip.label || d.timeAway.fallbackName}
+                  </Text>
+                  <Text style={{ color: colors.text, fontFamily: fonts.ui, fontSize: fontSize.meta }}>{tripLine}</Text>
+                </View>
+                {!isPastWeek ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${d.timeAway.edit} ${weekTrip.label || d.timeAway.fallbackName}`}
+                    onPress={() => setAwayEditing(weekTrip)}
+                    style={{ minHeight: minTapTarget, paddingHorizontal: 12, justifyContent: 'center' }}
+                  >
+                    <Text style={{ color: colors.accent, fontFamily: fonts.uiSemi, fontSize: fontSize.small }}>
+                      {d.timeAway.edit}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
             {liveSummary ? (
               <LiveCard
                 summary={liveSummary}
@@ -2097,6 +2175,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
               onAddFor={(day, slot, personIds) => setAddTarget({ mode: 'plate', day, slot, personIds })}
               onHome={() => setHomeOpen(true)}
               pick={rowsPick}
+              awayCells={awayCells}
             />
             )}
           </MotionPane>
@@ -2458,7 +2537,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         weekLabel={weekRange}
         summary={weekDeleteSummary({
           entries,
-          absences,
+          absences: planAbsences,
           eaterIds,
           employeeNotes: Array.isArray(plan?.employee_notes) ? plan.employee_notes : [],
           approved,
@@ -2478,6 +2557,7 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         schoolChild={schoolChild}
         initialPersonId={viewPerson?.id ?? null}
         onChange={(changes) => void applyAway(changes)}
+        lockedCells={awayCells}
         loadLastWeek={loadLastWeekAbsences}
         onClose={() => {
           setHomeOpen(false);
@@ -2509,12 +2589,28 @@ export function WeekPage({ showBack = false }: { showBack?: boolean }) {
         onClose={() => setReviewOpen(false)}
       />
 
+      <TimeAwaySheet
+        visible={awayEditing !== undefined}
+        householdId={householdId}
+        editing={awayEditing ?? null}
+        initialWeek={awayEditing === null ? weekIso : null}
+        periods={timeAway}
+        employeeName={employee?.name ?? null}
+        onClose={() => setAwayEditing(undefined)}
+        onSaved={() => {
+          setAwayEditing(undefined);
+          void loadWeek(weekIso);
+        }}
+      />
+
       <AiWeekPlanner
         visible={aiOpen}
         weekIso={weekIso}
         planStatus={plan?.status ?? null}
         entries={entries}
         absences={absences}
+        timeAway={awayAdded}
+        tripName={weekTrip ? weekTrip.label || d.timeAway.fallbackName : null}
         ideas={ideas}
         persons={persons}
         recipes={recipes}

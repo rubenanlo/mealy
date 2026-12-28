@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import { PersonChip, type PersonLike } from '@/components/person-chip';
@@ -8,6 +9,7 @@ import { fmt, useI18n } from '@/lib/i18n';
 import { awayIds, dayDate, type MealSlot, type PlanAbsence, type PlanEntry } from '@/lib/plan';
 import { isPastDay } from '@/lib/plan-ideas';
 import { fonts, fontSize, radius, useTheme } from '@/lib/theme';
+import { dayRuns, fullAwayDays, type AwayCell } from '@/lib/time-away';
 import { WEEK_SLOTS, everyoneAway, splitSlot, uncoveredEaters } from '@/lib/week-page';
 
 interface RecipeLike {
@@ -44,6 +46,7 @@ export function DayRows({
   onHome,
   pick,
   days,
+  awayCells = [],
 }: {
   weekIso: string;
   entries: PlanEntry[];
@@ -62,6 +65,8 @@ export function DayRows({
   pick?: DayRowsPick;
   /** Only these days (default: the whole week). */
   days?: readonly number[];
+  /** Meals the household is away for (time away): labelled, and whole empty days fold into one row. */
+  awayCells?: readonly AwayCell[];
 }) {
   const { colors } = useTheme();
   const { d, locale } = useI18n();
@@ -70,10 +75,56 @@ export function DayRows({
   const slotLabel = (slot: MealSlot) => (slot === 'lunch' ? d.common.lunch : d.common.dinner);
   const titleOf = (e: PlanEntry) =>
     e.custom_title ?? (e.recipe_id ? recipeById.get(e.recipe_id)?.title : undefined) ?? d.plan.recipeFallback;
+  const [unfolded, setUnfolded] = useState(false);
+  const tripAt = (day: number, slot: MealSlot) =>
+    awayCells.find((c) => c.day === day && c.slot === slot)?.period ?? null;
+  const shown = days ?? [0, 1, 2, 3, 4, 5, 6];
+  // Whole days away with nothing planned fold into one row per run (not in select mode).
+  const foldable =
+    pick || unfolded
+      ? []
+      : fullAwayDays(awayCells).filter((day) => shown.includes(day) && !entries.some((e) => e.day === day));
+  const runs = dayRuns(foldable);
+  const runStart = new Map(runs.map(([a, b]) => [a, b]));
+  const folded = new Set(foldable);
+  const dayShort = (day: number) => dayDate(weekIso, day).toLocaleDateString(locale, { weekday: 'short', day: 'numeric' });
 
   return (
     <View>
-      {(days ?? [0, 1, 2, 3, 4, 5, 6]).map((day, i) => {
+      {shown.map((day, i) => {
+        if (folded.has(day)) {
+          const end = runStart.get(day);
+          if (end === undefined) return null;
+          const meals = (end - day + 1) * 2;
+          const label = day === end ? dayShort(day) : `${dayShort(day)} – ${dayShort(end)}`;
+          const trip = tripAt(day, 'lunch');
+          return (
+            <Pressable
+              key={`away-${day}`}
+              accessibilityRole="button"
+              accessibilityLabel={`${label}, ${fmt(d.timeAway.awayRow, { n: meals })}${trip?.label ? `, ${trip.label}` : ''}`}
+              onPress={() => setUnfolded(true)}
+              style={({ pressed }) => ({
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                minHeight: 56,
+                paddingVertical: 8,
+                borderTopWidth: i === 0 ? 0 : 1,
+                borderTopColor: colors.border,
+                opacity: pressed ? 0.6 : 1,
+              })}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: colors.textMuted, fontFamily: fonts.display, fontSize: 18 }}>{label}</Text>
+                <Text style={{ color: colors.textMuted, fontFamily: fonts.ui, fontSize: fontSize.meta }}>
+                  {fmt(d.timeAway.awayRow, { n: meals })}
+                </Text>
+              </View>
+              <Ionicons name="briefcase-outline" size={20} color={colors.spineFish} />
+            </Pressable>
+          );
+        }
         const date = dayDate(weekIso, day);
         const past = isPastDay(weekIso, day);
         const isToday = day === todayIndex;
@@ -184,7 +235,11 @@ export function DayRows({
                     <View key={slot} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48 }}>
                       {label()}
                       <Text style={{ flex: 1, color: colors.textMuted, fontFamily: fonts.ui, fontSize: fontSize.small }}>
-                        {out ? t.goingOut : '—'}
+                        {out
+                          ? tripAt(day, slot)
+                            ? fmt(d.timeAway.awayMeal, { name: tripAt(day, slot)?.label || d.timeAway.fallbackName })
+                            : t.goingOut
+                          : '—'}
                       </Text>
                     </View>
                   );

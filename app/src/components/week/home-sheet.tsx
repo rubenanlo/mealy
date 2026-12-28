@@ -40,6 +40,7 @@ export function HomeSheet({
   onChange,
   onClose,
   loadLastWeek,
+  lockedCells = [],
 }: {
   /** The tab to open on (the person whose week is showing); default the first person. */
   initialPersonId?: string | null;
@@ -52,6 +53,8 @@ export function HomeSheet({
   onClose: () => void;
   /** Last week's absences, for "Same as last week". */
   loadLastWeek?: () => Promise<PlanAbsence[]>;
+  /** Meals the household is away for (time away): shown locked, changed in Time away. */
+  lockedCells?: readonly { day: number; slot: MealSlot }[];
 }) {
   const { colors } = useTheme();
   const { d } = useI18n();
@@ -141,6 +144,26 @@ export function HomeSheet({
   /** One meal tile; tap toggles that person (or everyone) out. */
   const tile = (day: number, slot: MealSlot) => {
     const past = isPastDay(weekIso, day);
+    if (lockedCells.some((c) => c.day === day && c.slot === slot)) {
+      return (
+        <View
+          key={slot}
+          accessible
+          accessibilityLabel={`${d.common.days[day]} ${slotLabel(slot)}: ${d.timeAway.awayLocked}. ${d.timeAway.lockedHint}`}
+          style={{
+            flex: 1,
+            minHeight: 54,
+            borderRadius: radius.card,
+            paddingHorizontal: 10,
+            justifyContent: 'center',
+            backgroundColor: `${colors.spineFish}22`,
+          }}
+        >
+          <Text style={{ color: colors.textMuted, fontFamily: fonts.ui, fontSize: fontSize.meta }}>{slotLabel(slot)}</Text>
+          <Text style={{ color: colors.text, fontFamily: fonts.uiSemi, fontSize: fontSize.small }}>{d.timeAway.awayLocked}</Text>
+        </View>
+      );
+    }
     if (person) {
       const out = isAway(absences, day, slot, person.id);
       const school = out && isSchool(day, slot, person.id);

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -53,6 +54,16 @@ jest.mock('@/lib/supabase', () => {
       entry({ id: 'e4', meal_plan_id: 'next', day: 0, slot: 'lunch', recipe_id: 'soup' }),
       entry({ id: 'e5', meal_plan_id: 'old', day: 1, slot: 'dinner', recipe_id: 'salmon' }),
     ],
+    household_time_away: [
+      {
+        id: 't1',
+        label: 'Ski trip',
+        start_date: '2026-11-21',
+        start_slot: 'lunch',
+        back_date: '2026-11-23',
+        back_slot: 'lunch',
+      },
+    ],
     recipes: [
       { id: 'salmon', title: 'Salmon with dill', cover_image_path: null, tags: ['fish'], ingredients: null, dish_type: null },
       { id: 'soup', title: 'Lentil soup', cover_image_path: null, tags: [], ingredients: null, dish_type: null },
@@ -77,9 +88,11 @@ jest.mock('@/lib/supabase', () => {
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const wrap = (ui: React.ReactElement) =>
   render(
-    <SafeAreaProvider initialMetrics={metrics}>
-      <ThemeProvider>{ui}</ThemeProvider>
-    </SafeAreaProvider>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })}>
+      <SafeAreaProvider initialMetrics={metrics}>
+        <ThemeProvider>{ui}</ThemeProvider>
+      </SafeAreaProvider>
+    </QueryClientProvider>
   );
 
 describe('PlanHome', () => {
@@ -135,6 +148,15 @@ describe('PlanHome', () => {
     await waitFor(() =>
       expect(mockUpdate).toHaveBeenCalledWith('meal_plans', { employee_notes: ['Iron shirts', 'Sew a button'] })
     );
+  });
+
+  it('lists time away and marks the week it falls in', async () => {
+    const page = wrap(<PlanHome />);
+    await waitFor(() => expect(page.getByText('Ski trip')).toBeTruthy());
+    expect(page.getByText('4 meals not planned')).toBeTruthy();
+    expect(page.getByText(/^Away Sat–Sun · Ski trip$/)).toBeTruthy();
+    fireEvent.press(page.getByText('Ski trip'));
+    await waitFor(() => expect(page.getByText('Save time away')).toBeTruthy());
   });
 });
 
