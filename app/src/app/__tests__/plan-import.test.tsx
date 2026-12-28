@@ -8,6 +8,7 @@ import ImportPlanScreen from '../(tabs)/plan/import';
 const mockReplace = jest.fn();
 const mockWrites: { table: string; op: string; rows: unknown }[] = [];
 const mockImport = jest.fn();
+const mockPlans: unknown[] = [];
 
 jest.mock('@/lib/auth', () => ({ useHousehold: () => ({ householdId: 'hh-1' }) }));
 jest.mock('@/lib/confirm', () => ({ notify: jest.fn() }));
@@ -31,7 +32,6 @@ jest.mock('@/lib/supabase', () => {
     ],
     recipes: [{ id: 'r-tacos', title: 'Tacos de pollo', recipe_translations: [] }],
     plan_import_matches: [{ phrase: 'arros chaufa', recipe_id: null, custom_title: 'Arroz chaufa' }],
-    meal_plans: [],
     plan_ideas: [{ recipe_id: null, custom_title: 'Tonyina' }],
     // What the plan holds after the import, read back to log planned events on approve.
     plan_entries: [{ recipe_id: 'r-tacos', custom_title: null, person_ids: [], day: 3, slot: 'dinner' }],
@@ -47,7 +47,8 @@ jest.mock('@/lib/supabase', () => {
     }
     q.maybeSingle = () => Promise.resolve({ data: null, error: null });
     q.single = () => Promise.resolve({ data: { id: `plan-${mockWrites.length}` }, error: null });
-    q.then = (resolve: (v: unknown) => void) => resolve({ data: data[table] ?? [], error: null });
+    q.then = (resolve: (v: unknown) => void) =>
+      resolve({ data: table === 'meal_plans' ? mockPlans : (data[table] ?? []), error: null });
     return q;
   };
   return { supabase: { from: (table: string) => builder(table) } };
@@ -86,6 +87,7 @@ const wrap = () =>
 describe('Import a plan', () => {
   beforeEach(() => {
     mockWrites.length = 0;
+    mockPlans.length = 0;
     mockReplace.mockClear();
     // Saturday 21 Nov 2026: the plan's Thursday is the 26th.
     jest.useFakeTimers({ now: new Date(2026, 10, 21, 12, 0), doNotFake: ['nextTick', 'setImmediate'] });
@@ -120,7 +122,12 @@ describe('Import a plan', () => {
     expect(body.people).toContainEqual({ id: 's', name: 'Sindy', employee: true });
     expect(body.remembered).toEqual([{ phrase: 'arros chaufa', recipe_id: null, title: 'Arroz chaufa' }]);
 
+    // Which week? Next week (Thu 26 Nov) is preselected and empty.
+    await waitFor(() => expect(screen.getByText('Which week is this plan for?')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Continue')).toBeTruthy());
+    fireEvent.press(screen.getByText('Continue'));
     await waitFor(() => expect(screen.getByText('Check the plan')).toBeTruthy());
+    expect(screen.getByText('NEXT WEEK')).toBeTruthy();
     // Once as Thursday dinner, once as an idea.
     expect(screen.getAllByText('Tacos de pollo')).toHaveLength(2);
     expect(screen.getByText('Sindy: patates')).toBeTruthy();
@@ -186,6 +193,8 @@ describe('Import a plan', () => {
       fireEvent.press(screen.getByText('Read the plan'));
       expect(mockImport).toHaveBeenCalled();
     });
+    await waitFor(() => expect(screen.getByText('Continue')).toBeTruthy());
+    fireEvent.press(screen.getByText('Continue'));
     await waitFor(() => expect(screen.getByText('Check the plan')).toBeTruthy());
     // No name: ask first. With a name: two dish cards straight away.
     expect(screen.getByText('Ceviche / Truita')).toBeTruthy();
@@ -205,5 +214,45 @@ describe('Import a plan', () => {
     ]);
     // A draft is not approved.
     expect(mockWrites.some((w) => w.table === 'meal_plans' && w.op === 'update')).toBe(false);
+  });
+
+  it('asks before overwriting a week that has meals, and can keep them', async () => {
+    // Next week already has Thursday lunch (and Sunday lunch eating out); the week after is empty.
+    mockPlans.push({
+      week_start: '2026-11-23',
+      plan_entries: [{ day: 3, slot: 'lunch', position: 0, recipe_id: null, custom_title: 'Lentejas' }],
+      plan_absences: [{ day: 6, slot: 'lunch' }],
+    });
+    const screen = wrap();
+    fireEvent.press(screen.getByText('Paste from clipboard'));
+    await waitFor(() => expect(screen.getByText('Paste again')).toBeTruthy());
+    await waitFor(() => {
+      fireEvent.press(screen.getByText('Read the plan'));
+      expect(mockImport).toHaveBeenCalled();
+    });
+    await waitFor(() => expect(screen.getByText('2 meals planned')).toBeTruthy());
+    // The first empty week is preselected; pick next week instead.
+    expect(screen.getByRole('radio', { checked: true })).toHaveTextContent(/Week after/);
+    fireEvent.press(screen.getByText('Next week'));
+    fireEvent.press(screen.getByText('Continue'));
+    await waitFor(() => expect(screen.getByText('Already 2 meals planned')).toBeTruthy());
+    expect(screen.getByText(/Lentejas/)).toBeTruthy();
+    fireEvent.press(screen.getByText('Keep them, fill only empty meals'));
+
+    await waitFor(() => expect(screen.getByText('Check the plan')).toBeTruthy());
+    expect(screen.getByText('Keeping 2 planned meals')).toBeTruthy();
+    expect(screen.getAllByText('Already planned, kept')).toHaveLength(2);
+    // Thursday dinner and Sunday dinner are left to save.
+    expect(screen.getByText('Approve 2 meals and 4 ideas')).toBeTruthy();
+
+    fireEvent.press(screen.getByText('Save as draft'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalled());
+    const entries = mockWrites.find((w) => w.table === 'plan_entries')?.rows as Record<string, unknown>[];
+    expect(entries.map((e) => [e.day, e.slot])).toEqual([
+      [3, 'dinner'],
+      [6, 'dinner'],
+    ]);
+    // Nothing is written for the kept Sunday lunch (eating out).
+    expect(mockWrites.some((w) => w.table === 'plan_absences')).toBe(false);
   });
 });

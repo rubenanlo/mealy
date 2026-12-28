@@ -150,6 +150,77 @@ export function startChoices(firstWeekday: number, today: Date): string[] {
 }
 
 /**
+ * The weeks the "Which week?" sheet offers: this week, next week and the week
+ * after, each starting on the plan's first weekday in that Monday-week.
+ * `offset` is 0, 1, 2 (weeks from today's week).
+ */
+export function weekStartChoices(firstWeekday: number, today: Date): { offset: number; start: string }[] {
+  const monday = parseIsoDate(weekStart(today));
+  return [0, 1, 2].map((offset) => ({
+    offset,
+    start: isoDate(addDays(monday, offset * 7 + firstWeekday)),
+  }));
+}
+
+/**
+ * Which week to preselect: the one the plan's first day next falls in (from
+ * today), or the first empty week from there on when that one has meals.
+ */
+export function defaultWeekChoice(firstWeekday: number, today: Date, clashes: readonly number[]): number {
+  const base = weekdayOf(today) <= firstWeekday ? 0 : 1;
+  for (let i = base; i < clashes.length; i++) if (clashes[i] === 0) return i;
+  return base;
+}
+
+/** Key of one day+slot cell of a week, to compare drafts with what is already planned. */
+export function cellKey(week: string, day: number, slot: MealSlot): string {
+  return `${week}|${day}|${slot}`;
+}
+
+/** Drafts that would land on a meal that is already planned (empty drafts don't write, so they don't count). */
+export function clashingDrafts(drafts: readonly DraftMeal[], planned: ReadonlyMap<string, string>): DraftMeal[] {
+  return drafts.filter((d) => d.kind !== 'empty' && planned.has(cellKey(d.week, d.day, d.slot)));
+}
+
+export interface PlannedWeek {
+  week_start: string;
+  plan_entries: { day: number; slot: MealSlot; position: number | null; recipe_id: string | null; custom_title: string | null }[];
+  plan_absences: { day: number; slot: MealSlot }[];
+}
+
+/**
+ * What is already planned, by cell: the first dish's name, or `outLabel` for a
+ * meal where someone eats out and no dish is planned.
+ */
+export function plannedCells(
+  plans: readonly PlannedWeek[],
+  titleOf: (recipeId: string) => string | null,
+  outLabel: string
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const plan of plans) {
+    const entries = [...(plan.plan_entries ?? [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    for (const e of entries) {
+      const key = cellKey(plan.week_start, e.day, e.slot);
+      if (out.has(key)) continue;
+      out.set(key, (e.recipe_id ? titleOf(e.recipe_id) : null) ?? e.custom_title ?? '');
+    }
+    for (const a of plan.plan_absences ?? []) {
+      const key = cellKey(plan.week_start, a.day, a.slot);
+      if (!out.has(key)) out.set(key, outLabel);
+    }
+  }
+  return out;
+}
+
+/** Keys of the cells to leave alone when the family keeps what is planned. */
+export function keptCells(drafts: readonly DraftMeal[], planned: ReadonlyMap<string, string>): Set<string> {
+  return new Set(
+    drafts.map((d) => cellKey(d.week, d.day, d.slot)).filter((key) => planned.has(key))
+  );
+}
+
+/**
  * Date of each day heading: the first is `start`, each next one is the next
  * date on its weekday, so Thursday → Monday runs into the following week.
  */
