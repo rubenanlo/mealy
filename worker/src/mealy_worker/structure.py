@@ -215,7 +215,9 @@ def _tool_input(response: Any) -> dict:
 # --- public API --------------------------------------------------------------
 
 
-async def structure_text(verbatim: Verbatim, force_llm: bool = False) -> CanonicalRecipe:
+async def structure_text(
+    verbatim: Verbatim, force_llm: bool = False, hint: str | None = None
+) -> CanonicalRecipe:
     """Turn a verbatim capture into a canonical recipe.
 
     Complete schema.org JSON-LD is mapped directly without an LLM call —
@@ -227,14 +229,17 @@ async def structure_text(verbatim: Verbatim, force_llm: bool = False) -> Canonic
             return direct
 
     bundle = build_text_bundle(verbatim)
+    content: list[dict] = [{"type": "text", "text": bundle}]
+    if hint:
+        content.append({"type": "text", "text": f"Hint: {hint}"})
     client = get_anthropic_client()
     response = await client.messages.create(
         model=MODEL,
-        max_tokens=4096,
+        max_tokens=8192,
         system=SYSTEM_PROMPT,
         tools=[_RECIPE_TOOL],
         tool_choice={"type": "tool", "name": "emit_recipe"},
-        messages=[{"role": "user", "content": [{"type": "text", "text": bundle}]}],
+        messages=[{"role": "user", "content": content}],
     )
     return CanonicalRecipe.model_validate(_tool_input(response))
 
