@@ -26,8 +26,9 @@ TRANSLATE_SYSTEM = (
     "quantities; keep numbers, times, and temperatures identical. Translate the "
     "`raw`, `name`, `unit`, and `group` fields of each ingredient; copy "
     "`quantity` and `fodmap` unchanged. Keep exactly the same number of "
-    "ingredients and steps, in the same order. Report `source_language` as a "
-    "lowercase two-letter code."
+    "ingredients and steps, in the same order. When the recipe has tips, "
+    "translate every tip the same way, same number and order; with no tips, "
+    "return `tips` empty. Report `source_language` as a lowercase two-letter code."
 )
 
 
@@ -36,12 +37,14 @@ class TranslateRequest(BaseModel):
     language: str | None = None
     ingredients: list[Ingredient]
     steps: list[str]
+    tips: list[str] = []
 
 
 class TranslatedContent(BaseModel):
     title: str
     ingredients: list[Ingredient]
     steps: list[str]
+    tips: list[str] = []
 
 
 class TranslateResponse(BaseModel):
@@ -70,6 +73,9 @@ def _request_text(request: TranslateRequest, source: str, targets: list[str]) ->
         )
     lines.append("Steps:")
     lines.extend(f"{i + 1}. {step}" for i, step in enumerate(request.steps))
+    if request.tips:
+        lines.append("Tips:")
+        lines.extend(f"{i + 1}. {tip}" for i, tip in enumerate(request.tips))
     return "\n".join(lines)
 
 
@@ -134,4 +140,8 @@ async def translate_recipe(request: TranslateRequest) -> TranslateResponse:
             request.steps
         ):
             raise ValueError(f"unfaithful translation for {locale}: count mismatch")
+        # Tips that don't line up are dropped, not the whole translation: the
+        # app then shows the original tips for that language.
+        if len(content.tips) != len(request.tips):
+            content.tips = []
     return result

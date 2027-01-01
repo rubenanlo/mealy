@@ -19,6 +19,7 @@ const L10N = {
     ingredients: 'Ingredients',
     originalSource: 'Original source',
     steps: 'Steps',
+    tips: 'Tips',
     step: 'Step',
     mealsToCook: 'Meals to cook',
     forName: 'For',
@@ -43,6 +44,7 @@ const L10N = {
     ingredients: 'Ingredientes',
     originalSource: 'Fuente original',
     steps: 'Pasos',
+    tips: 'Consejos',
     step: 'Paso',
     mealsToCook: 'Comidas para cocinar',
     forName: 'Para',
@@ -67,6 +69,7 @@ const L10N = {
     ingredients: 'Ingrédients',
     originalSource: 'Source originale',
     steps: 'Étapes',
+    tips: 'Astuces',
     step: 'Étape',
     mealsToCook: 'Repas à cuisiner',
     forName: 'Pour',
@@ -91,6 +94,7 @@ const L10N = {
     ingredients: 'Ingredienti',
     originalSource: 'Fonte originale',
     steps: 'Passaggi',
+    tips: 'Consigli',
     step: 'Passaggio',
     mealsToCook: 'Pasti da cucinare',
     forName: 'Per',
@@ -220,6 +224,8 @@ interface RecipeRow {
   cover_image_path: string | null;
   ingredients: { raw?: string; name?: string }[];
   steps: string[];
+  /** Tips after the steps (0047); absent before that migration. */
+  tips?: string[] | null;
 }
 
 Deno.serve(async (req) => {
@@ -303,14 +309,14 @@ Deno.serve(async (req) => {
   if (recipeIds.length > 0) {
     const { data: recipeRows } = await admin
       .from('recipes')
-      .select('id, title, servings, prep_minutes, cook_minutes, cover_image_path, ingredients, steps')
+      .select('*')
       .in('id', recipeIds);
     for (const r of (recipeRows ?? []) as RecipeRow[]) recipesById.set(r.id, r);
 
     // Overlay the link language's translation (fallback: original content).
     const { data: translationRows } = await admin
       .from('recipe_translations')
-      .select('recipe_id, title, ingredients, steps')
+      .select('*')
       .in('recipe_id', recipeIds)
       .eq('locale', lang);
     for (const tr of translationRows ?? []) {
@@ -319,6 +325,9 @@ Deno.serve(async (req) => {
         r.title = tr.title as string;
         r.ingredients = tr.ingredients as RecipeRow['ingredients'];
         r.steps = tr.steps as string[];
+        // Translated tips only when they line up; else the original tips stay.
+        const trTips = (tr.tips ?? []) as string[];
+        if (trTips.length === (r.tips ?? []).length) r.tips = trTips;
       }
     }
   }
@@ -397,6 +406,12 @@ Deno.serve(async (req) => {
             `<div class="step"><p class="eyebrow">${t.step} ${i + 1}</p><p>${esc(s)}</p></div>`
         )
         .join('');
+    }
+    const tips = (recipe.tips ?? []).map((tip) => String(tip).trim()).filter(Boolean);
+    if (tips.length > 0) {
+      body += `<h2>${t.tips}</h2><ul class="ingredients">${tips
+        .map((tip) => `<li>${esc(tip)}</li>`)
+        .join('')}</ul>`;
     }
     return page(recipe.title, body, lang, true);
   }

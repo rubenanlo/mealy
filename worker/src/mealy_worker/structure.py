@@ -49,7 +49,12 @@ SYSTEM_PROMPT = (
     "only the measure word as the source writes it (tbsp, tsp, cup, g, ml, "
     "cuillère à soupe, cucharada, cucchiaio, pinch, clove, can…), never part "
     "of the name; `name` holds no amount or measure. A size note such as "
-    "\"(400 g)\" after the number stays in `raw` only."
+    "\"(400 g)\" after the number stays in `raw` only.\n\n"
+    "Tips: put in `tips` any tip the source itself gives (a Consejos, Trucos, "
+    "Notas, Tips, Notes, Astuces, Conseils or Consigli part, a \"Nota:\" line, "
+    "or an aside to the cook such as \"ask the butcher for the bones\"), each "
+    "copied word for word, and keep them out of `steps`. No tips in the "
+    "source means an empty `tips`: never write one yourself."
 )
 
 _RECIPE_TOOL = {
@@ -124,16 +129,27 @@ def _servings(value: Any) -> int | None:
     return None
 
 
-def _instruction_texts(value: Any) -> list[str]:
+def _is_tip(value: dict) -> bool:
+    kind = value.get("@type")
+    kinds = kind if isinstance(kind, list) else [kind]
+    return "HowToTip" in kinds
+
+
+def _instruction_texts(value: Any, tips: list[str] | None = None) -> list[str]:
+    """Step texts of recipeInstructions. schema.org HowToTip items are not
+    steps: they go to ``tips`` when a list is given, else are skipped."""
     steps: list[str] = []
     if isinstance(value, str):
         steps.append(value)
     elif isinstance(value, list):
         for item in value:
-            steps.extend(_instruction_texts(item))
+            steps.extend(_instruction_texts(item, tips))
     elif isinstance(value, dict):
-        if "itemListElement" in value:
-            steps.extend(_instruction_texts(value["itemListElement"]))
+        if _is_tip(value):
+            if tips is not None and isinstance(value.get("text"), str):
+                tips.append(value["text"])
+        elif "itemListElement" in value:
+            steps.extend(_instruction_texts(value["itemListElement"], tips))
         elif isinstance(value.get("text"), str):
             steps.append(value["text"])
     return steps
@@ -152,7 +168,8 @@ def recipe_from_json_ld(json_ld: dict | None) -> CanonicalRecipe | None:
     if not json_ld:
         return None
     raw_ingredients = json_ld.get("recipeIngredient")
-    steps = _instruction_texts(json_ld.get("recipeInstructions"))
+    tips: list[str] = []
+    steps = _instruction_texts(json_ld.get("recipeInstructions"), tips)
     if not raw_ingredients or not steps:
         return None
     nutrition = json_ld.get("nutrition")
@@ -176,6 +193,7 @@ def recipe_from_json_ld(json_ld: dict | None) -> CanonicalRecipe | None:
         tags=_tags(json_ld.get("keywords")),
         ingredients=[parse_ingredient_line(line) for line in raw_lines],
         steps=steps,
+        tips=[t.strip() for t in tips if t.strip()],
         nutrition=nutrition if isinstance(nutrition, dict) else None,
         confidence=1.0,
     )
@@ -241,7 +259,15 @@ async def structure_text(
         tool_choice={"type": "tool", "name": "emit_recipe"},
         messages=[{"role": "user", "content": content}],
     )
-    return CanonicalRecipe.model_validate(_tool_input(response))
+    canonical = CanonicalRecipe.model_validate(_tool_input(response))
+    return _keep_source_tips(canonical, bundle)
+
+
+def _keep_source_tips(canonical: CanonicalRecipe, source: str) -> CanonicalRecipe:
+    """Drop any tip the model did not copy word for word from the source."""
+    from .tips import source_tips  # tips imports this module
+
+    return canonical.model_copy(update={"tips": source_tips(canonical.tips, source)})
 
 
 async def structure_images(
@@ -278,4 +304,4 @@ async def structure_images(
     )
     payload = _tool_input(response)
     ocr_text = str(payload.pop("ocr_text", ""))
-    return CanonicalRecipe.model_validate(payload), ocr_text
+    return _keep_source_tips(CanonicalRecipe.model_validate(payload), ocr_text), ocr_text

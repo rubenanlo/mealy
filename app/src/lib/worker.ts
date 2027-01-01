@@ -31,6 +31,8 @@ export interface CanonicalRecipe {
   tags: string[];
   ingredients: IngredientRow[];
   steps: string[];
+  /** The source's own tips, word for word (0047); absent from older workers. */
+  tips?: string[];
   nutrition: Record<string, unknown> | null;
   confidence: number;
 }
@@ -153,6 +155,8 @@ export function buildRecipeRows(result: IngestResult, ctx: RecipeRowsContext): R
       cover_image_path: remoteCover,
       needs_review: result.needs_review,
       created_by: ctx.userId,
+      // Only sent when there are tips: a recipe without any saves the same row as before.
+      ...(canonical.tips && canonical.tips.length > 0 ? { tips: canonical.tips } : {}),
     },
     source: {
       kind: result.verbatim.kind,
@@ -607,6 +611,7 @@ export async function persistIngestResult(
     language: rows.recipe.language,
     ingredients: rows.recipe.ingredients,
     steps: rows.recipe.steps,
+    tips: result.canonical?.tips,
   });
 
   markRecipesChanged();
