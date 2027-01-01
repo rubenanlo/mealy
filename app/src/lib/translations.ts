@@ -16,6 +16,8 @@ export interface TranslationRow {
   title: string;
   ingredients: IngredientRow[];
   steps: string[];
+  /** Translated tips (0047); absent or misaligned → the original tips show. */
+  tips?: string[] | null;
 }
 
 export interface RecipeContent {
@@ -23,6 +25,7 @@ export interface RecipeContent {
   language: string | null;
   ingredients: IngredientRow[];
   steps: string[];
+  tips?: string[] | null;
 }
 
 /** Title for the active locale from an embedded recipe_translations select. */
@@ -54,20 +57,28 @@ export function withLocalizedTitles<T extends { title: string }>(
 export function localizeContent(
   recipe: RecipeContent,
   translation: TranslationRow | null
-): { title: string; ingredients: IngredientRow[]; steps: string[] } {
+): { title: string; ingredients: IngredientRow[]; steps: string[]; tips: string[] } {
+  const tips = recipe.tips ?? [];
   if (!translation) {
-    return { title: recipe.title, ingredients: recipe.ingredients, steps: recipe.steps };
+    return { title: recipe.title, ingredients: recipe.ingredients, steps: recipe.steps, tips };
   }
+  // Tips pair line for line; a row made before tips existed (or that lost
+  // one) keeps the original tips rather than showing a partial set.
+  const translatedTips = translation.tips ?? [];
   return {
     title: translation.title,
     ingredients: translation.ingredients,
     steps: translation.steps,
+    tips: translatedTips.length === tips.length ? translatedTips : tips,
   };
 }
 
 interface WorkerTranslateReply {
   source_language: string;
-  translations: Record<string, { title: string; ingredients: IngredientRow[]; steps: string[] }>;
+  translations: Record<
+    string,
+    { title: string; ingredients: IngredientRow[]; steps: string[]; tips?: string[] }
+  >;
 }
 
 /**
@@ -91,6 +102,7 @@ export async function translateAndStore(recipeId: string, content: RecipeContent
         language: content.language,
         ingredients: content.ingredients,
         steps: content.steps,
+        tips: content.tips ?? [],
       }),
     });
     if (!response.ok) return false;
@@ -99,12 +111,16 @@ export async function translateAndStore(recipeId: string, content: RecipeContent
     return false;
   }
 
+  // Tips are only written for a recipe that has some, so a recipe without
+  // tips writes exactly the rows it always did.
+  const hasTips = (content.tips ?? []).length > 0;
   const rows = Object.entries(reply.translations).map(([locale, t]) => ({
     recipe_id: recipeId,
     locale,
     title: t.title,
     ingredients: t.ingredients,
     steps: t.steps,
+    ...(hasTips ? { tips: t.tips ?? [] } : {}),
     translated_at: new Date().toISOString(),
   }));
   // Replace wholesale: drop rows for locales no longer produced (e.g. the

@@ -36,6 +36,7 @@ def test_canonical_recipe_round_trips_from_dict():
             },
         ],
         "steps": ["Faire revenir le poulet.", "Ajouter les poivrons."],
+        "tips": [],
         "nutrition": None,
         "confidence": 0.9,
     }

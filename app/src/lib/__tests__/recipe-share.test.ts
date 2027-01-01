@@ -33,6 +33,18 @@ describe('recipeUrl', () => {
 });
 
 describe('buildRecipeShareText', () => {
+  it('adds the tips after the steps when the recipe has some', () => {
+    const text = buildRecipeShareText(
+      { ...recipe, tips: ['Slice the beef thin.', ' '] },
+      { ...labels, tips: 'Tips' }
+    );
+    expect(text).toContain('2. Add onions and toss.\n\nTips\n- Slice the beef thin.\n\nOpen in Mealy');
+  });
+
+  it('leaves the tips block out when there are none', () => {
+    expect(buildRecipeShareText({ ...recipe, tips: [] }, { ...labels, tips: 'Tips' })).not.toContain('Tips');
+  });
+
   it('lays out title, meta, ingredients, numbered steps and the link', () => {
     expect(buildRecipeShareText(recipe, labels)).toBe(
       [

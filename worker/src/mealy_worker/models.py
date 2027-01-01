@@ -33,6 +33,15 @@ class CanonicalRecipe(BaseModel):
     tags: list[str] = Field(default_factory=list)
     ingredients: list[Ingredient] = Field(default_factory=list)
     steps: list[str] = Field(default_factory=list)
+    tips: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Tips the source itself gives (Consejos, Trucos, Notas, Tips, Notes, "
+            "Astuces, Conseils, Consigli, a 'Nota:' line, a cook's aside), each "
+            "copied word for word. Empty when the source has none; never write "
+            "your own."
+        ),
+    )
     nutrition: dict | None = None
     confidence: float = 0.0
 

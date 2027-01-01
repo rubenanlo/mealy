@@ -71,6 +71,19 @@ describe('localizeContent', () => {
     expect(out.steps).toEqual(['Slice.']);
   });
 
+  it('uses translated tips only when they line up with the original tips', () => {
+    const base = { locale: 'en', title: 'Soup', ingredients: [ING('1 onion', 'onion')], steps: ['Slice.'] };
+    const withTips = { ...RECIPE, tips: ['Sans sel.', 'Demande les os.'] };
+    expect(localizeContent(withTips, { ...base, tips: ['No salt.', 'Ask for the bones.'] }).tips).toEqual([
+      'No salt.',
+      'Ask for the bones.',
+    ]);
+    // A row made before tips existed, or one that lost a tip: the original tips show.
+    expect(localizeContent(withTips, base).tips).toEqual(withTips.tips);
+    expect(localizeContent(withTips, { ...base, tips: ['No salt.'] }).tips).toEqual(withTips.tips);
+    expect(localizeContent(RECIPE, base).tips).toEqual([]);
+  });
+
   it('falls back to the original content without a translation', () => {
     const out = localizeContent(RECIPE, null);
     expect(out.title).toBe('Soupe de légumes');
@@ -124,6 +137,35 @@ describe('translateAndStore', () => {
     expect(rows).toHaveLength(3);
     expect(rows.map((r: { locale: string }) => r.locale).sort()).toEqual(['en', 'es', 'it']);
     expect(rows[0].recipe_id).toBe('r-1');
+  });
+
+  it('writes no tips column for a recipe without tips', async () => {
+    const { translationsTable } = tableMocks();
+    await translateAndStore('r-1', RECIPE);
+    const rows = translationsTable.upsert.mock.calls[0][0];
+    expect(rows.every((r: object) => !('tips' in r))).toBe(true);
+  });
+
+  it('sends the tips and stores the translated ones when the recipe has tips', async () => {
+    const { translationsTable } = tableMocks();
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          source_language: 'fr',
+          translations: {
+            en: { ...WORKER_REPLY.translations.en, tips: ['No salt.'] },
+            es: { ...WORKER_REPLY.translations.es, tips: ['Sin sal.'] },
+            it: { ...WORKER_REPLY.translations.it },
+          },
+        }),
+    });
+    await translateAndStore('r-1', { ...RECIPE, tips: ['Sans sel.'] });
+    const body = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body);
+    expect(body.tips).toEqual(['Sans sel.']);
+    const rows = translationsTable.upsert.mock.calls[0][0];
+    const byLocale = Object.fromEntries(rows.map((r: { locale: string; tips: string[] }) => [r.locale, r.tips]));
+    expect(byLocale).toEqual({ en: ['No salt.'], es: ['Sin sal.'], it: [] });
   });
 
   it('updates recipes.language when detection differs from the stored value', async () => {

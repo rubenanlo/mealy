@@ -78,6 +78,8 @@ export interface VariantSourceRecipe {
   meal_type: string | null;
   cover_image_path: string | null;
   cover_focal: { x: number; y: number } | null;
+  /** The original's tips (0047): a new version starts with them. */
+  tips?: string[] | null;
 }
 
 /**
@@ -173,6 +175,8 @@ async function saveVariant(input: {
       meal_type: original.meal_type,
       cover_image_path: original.cover_image_path,
       cover_focal: original.cover_focal,
+      // Sent only when there are tips, so other versions save the same row as before.
+      ...(original.tips && original.tips.length > 0 ? { tips: original.tips } : {}),
       created_by: input.userId,
       variant_of: original.id,
       variant_kind: kind,

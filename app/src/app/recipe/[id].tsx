@@ -176,6 +176,8 @@ interface RecipeDetail {
   variant_kind: 'low_fodmap' | 'custom' | null;
   /** My version only: what the household asked Mealy AI to change (0036). */
   variant_note?: string | null;
+  /** The source's tips, shown after the steps (0047; absent before the migration). */
+  tips?: string[] | null;
   /** Household star rating 1–5 (0043; absent before the migration). */
   rating?: number | null;
   /** Shared household note, "Our notes" (0043). */
@@ -635,6 +637,7 @@ export default function RecipeSheetScreen() {
   const [fixRaw, setFixRaw] = useState<string | null>(null);
   const [ingredientsDraft, setIngredientsDraft] = useState<IngredientData[] | null>(null);
   const [stepsDraft, setStepsDraft] = useState<string[] | null>(null);
+  const [tipsDraft, setTipsDraft] = useState<string[] | null>(null);
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   // Re-extract from stored source (confirm-before-replace, spec Part 6).
   // The ref is the synchronous re-entrancy mutex (LinkButton has no disabled
@@ -739,7 +742,7 @@ export default function RecipeSheetScreen() {
       supabase.from('recipe_images').select('id, storage_path, position').eq('recipe_id', id).order('position'),
       supabase
         .from('recipe_translations')
-        .select('locale, title, ingredients, steps, translated_at')
+        .select('*')
         .eq('recipe_id', id),
       supabase
         .from('meal_plans')
@@ -920,7 +923,7 @@ export default function RecipeSheetScreen() {
       void (async () => {
         const { data } = await supabase
           .from('recipe_translations')
-          .select('locale, title, ingredients, steps, translated_at')
+          .select('*')
           .eq('recipe_id', id);
         if (data) setTranslations(data as (TranslationRow & { translated_at: string | null })[]);
         setTranslatePolls((c) => c + 1);
@@ -942,6 +945,7 @@ export default function RecipeSheetScreen() {
       language: recipe.language,
       ingredients: recipe.ingredients,
       steps: recipe.steps,
+      tips: recipe.tips,
     })
       .then((ok) => (ok ? load() : undefined))
       .catch(() => {});
@@ -1003,7 +1007,7 @@ export default function RecipeSheetScreen() {
       // guard compares translated_at against it, so bumping it on non-content
       // edits (tags, meal type, FODMAP override, cover) would permanently
       // mark every translation stale — those edits never regenerate them.
-      const contentEdit = 'title' in patch || 'ingredients' in patch || 'steps' in patch;
+      const contentEdit = 'title' in patch || 'ingredients' in patch || 'steps' in patch || 'tips' in patch;
       await supabase
         .from('recipes')
         .update(contentEdit ? { ...patch, updated_at: new Date().toISOString() } : patch)
@@ -1017,6 +1021,7 @@ export default function RecipeSheetScreen() {
           language: next.language,
           ingredients: next.ingredients,
           steps: next.steps,
+          tips: next.tips,
         });
       }
       void load();
@@ -1241,6 +1246,7 @@ export default function RecipeSheetScreen() {
     setTitleDraft(null);
     setIngredientsDraft(null);
     setStepsDraft(null);
+    setTipsDraft(null);
     await saveRecipe({
       title: r.title,
       language: r.language,
@@ -1251,6 +1257,9 @@ export default function RecipeSheetScreen() {
       tags: r.tags,
       ingredients: r.ingredients,
       steps: r.steps,
+      // Re-extraction replaces the content with the source's, tips included;
+      // an older worker that sends no tips leaves the saved ones alone.
+      ...(r.tips ? { tips: r.tips } : {}),
       nutrition: r.nutrition,
       needs_review: r.confidence < 0.6,
     });
@@ -1352,6 +1361,7 @@ export default function RecipeSheetScreen() {
         language: recipe.language,
         ingredients,
         steps,
+        tips: recipe.tips,
       });
       setEditOpen(false);
       setSavedToast(d.assist.savedToast);
@@ -1597,8 +1607,14 @@ export default function RecipeSheetScreen() {
         ].filter((p): p is string => p !== null),
         ingredients: localized.ingredients,
         steps: localized.steps,
+        tips: localized.tips,
       },
-      { ingredients: d.recipe.ingredients, steps: d.recipe.steps, openInMealy: d.recipe.openInMealy },
+      {
+        ingredients: d.recipe.ingredients,
+        steps: d.recipe.steps,
+        tips: d.recipe.tips,
+        openInMealy: d.recipe.openInMealy,
+      },
       d.recipe.recipeCopied
     );
   };
@@ -1646,7 +1662,7 @@ export default function RecipeSheetScreen() {
   const actionBottom = (Platform.OS === 'ios' ? insets.bottom : insets.bottom) + 16;
   // While a list is in edit mode the floating action covers the editor's own
   // Add/Save controls — and "add to this week" is the wrong verb mid-edit.
-  const editingLists = ingredientsDraft !== null || stepsDraft !== null;
+  const editingLists = ingredientsDraft !== null || stepsDraft !== null || tipsDraft !== null;
 
   return (
     <RecipeSheet onDismiss={dismiss}>
@@ -2346,6 +2362,80 @@ export default function RecipeSheetScreen() {
               </View>
             )}
           </View>
+
+          {/* Tips ("Consejos", 0047): the source's own tips, after the steps.
+              Hidden when there are none, apart from a small "Add a tip" link. */}
+          {tipsDraft !== null || localized.tips.length > 0 ? (
+            <View style={{ paddingHorizontal: screenPadding, paddingTop: 32, gap: 16 }}>
+              <Hairline />
+              <SectionTitle
+                title={d.recipe.tips}
+                editing={tipsDraft !== null}
+                onToggle={() => setTipsDraft(tipsDraft === null ? [...(recipe.tips ?? [])] : null)}
+              />
+              {tipsDraft !== null ? (
+                <View style={{ gap: 10 }}>
+                  {tipsDraft.map((tip, i) => (
+                    <View key={i} style={{ gap: 4 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <Eyebrow>{fmt(d.recipe.tipN, { n: i + 1 })}</Eyebrow>
+                        <EditRowControls
+                          index={i}
+                          count={tipsDraft.length}
+                          onMove={(from, to) => setTipsDraft(moveItem(tipsDraft, from, to))}
+                          onRemove={(idx) => setTipsDraft(removeItem(tipsDraft, idx))}
+                        />
+                      </View>
+                      <Field
+                        value={tip}
+                        onChangeText={(v) => setTipsDraft(updateItem(tipsDraft, i, v))}
+                        multiline
+                        accessibilityLabel={fmt(d.recipe.tipN, { n: i + 1 })}
+                      />
+                    </View>
+                  ))}
+                  <Button label={d.recipe.addTip} kind="secondary" onPress={() => setTipsDraft([...tipsDraft, ''])} />
+                  <Button
+                    label={d.recipe.saveTips}
+                    onPress={() =>
+                      void saveRecipe({ tips: tipsDraft.map((t) => t.trim()).filter(Boolean) }).then(() =>
+                        setTipsDraft(null)
+                      )
+                    }
+                  />
+                </View>
+              ) : (
+                <View style={{ gap: 14 }}>
+                  {localized.tips.map((tip, i) => (
+                    <View key={i} style={{ flexDirection: 'row', gap: 12 }}>
+                      <Ionicons
+                        name="bulb-outline"
+                        size={18}
+                        color={colors.saffron}
+                        style={{ marginTop: 3 }}
+                        accessible={false}
+                      />
+                      <Text
+                        style={{
+                          flex: 1,
+                          color: colors.text,
+                          fontSize: fontSize.cardTitle,
+                          lineHeight: 25,
+                          fontFamily: fonts.ui,
+                        }}
+                      >
+                        {convertStepText(tip, unitSystem)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : !isNew && !editingLists ? (
+            <View style={{ paddingHorizontal: screenPadding, paddingTop: 24 }}>
+              <LinkButton label={`+ ${d.recipe.addTip}`} onPress={() => setTipsDraft([''])} />
+            </View>
+          ) : null}
 
           <View style={{ paddingHorizontal: screenPadding, paddingTop: 32 }}>
             <Button label={d.recipe.deleteRecipe} kind="danger" onPress={deleteRecipe} />

@@ -79,6 +79,10 @@ def recipe_rows(
         "needs_review": result.needs_review,
         "created_by": created_by,
     }
+    # Only sent when there are tips, so a recipe without any writes exactly
+    # the row it always did (0047 adds the column).
+    if canonical.tips:
+        recipe["tips"] = canonical.tips
     source = {
         "kind": result.verbatim.kind,
         "url": result.verbatim.url or source_url,
@@ -176,6 +180,7 @@ async def _store_translations(db: SupabaseDb, recipe_id: str, recipe: dict) -> N
             language=recipe["language"],
             ingredients=recipe["ingredients"],
             steps=recipe["steps"],
+            tips=recipe.get("tips") or [],
         )
     )
     rows = [
@@ -185,6 +190,7 @@ async def _store_translations(db: SupabaseDb, recipe_id: str, recipe: dict) -> N
             "title": t.title,
             "ingredients": [i.model_dump() for i in t.ingredients],
             "steps": t.steps,
+            **({"tips": t.tips} if recipe.get("tips") else {}),
             "translated_at": _now(),
         }
         for locale, t in reply.translations.items()

@@ -24,11 +24,13 @@ export interface ShareableRecipe {
   meta: string[];
   ingredients: IngredientRow[];
   steps: string[];
+  tips?: string[];
 }
 
 export interface RecipeShareLabels {
   ingredients: string;
   steps: string;
+  tips?: string;
   /** Line shown before the app link, e.g. "Open in Mealy". */
   openInMealy: string;
 }
@@ -62,6 +64,11 @@ export function buildRecipeShareText(recipe: ShareableRecipe, labels: RecipeShar
   const steps = recipe.steps.map((s) => s.trim()).filter(Boolean);
   if (steps.length > 0) {
     blocks.push([labels.steps, ...steps.map((s, i) => `${i + 1}. ${s}`)].join('\n'));
+  }
+
+  const tips = (recipe.tips ?? []).map((t) => t.trim()).filter(Boolean);
+  if (tips.length > 0 && labels.tips) {
+    blocks.push([labels.tips, ...tips.map((t) => `- ${t}`)].join('\n'));
   }
 
   blocks.push(`${labels.openInMealy}: ${recipeUrl(recipe.id)}`);

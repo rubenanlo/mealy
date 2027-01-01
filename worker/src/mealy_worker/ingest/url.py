@@ -25,6 +25,7 @@ from ..ingredients import parse_ingredient_line
 from ..netguard import guarded_async_client
 from ..models import CanonicalRecipe, IngestResult, Verbatim
 from ..structure import recipe_from_json_ld, structure_text
+from ..tips import find_page_tips
 
 _UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -206,6 +207,14 @@ async def ingest_url(url: str, page_html: str | None = None) -> IngestResult:
     return await _ingest_html(url, html)
 
 
+async def _with_page_tips(canonical: CanonicalRecipe, verbatim: Verbatim) -> CanonicalRecipe:
+    """A recipe mapped without the structuring model gets the page's own tips."""
+    if canonical.tips:
+        return canonical
+    found = await find_page_tips(verbatim, canonical.steps)
+    return canonical.model_copy(update={"tips": found}) if found else canonical
+
+
 async def _ingest_html(url: str, html: str) -> IngestResult:
     """Parse a recipe page's HTML (fetched here or sent by the user)."""
     # 1) schema.org Recipe JSON-LD → direct mapping, no LLM
@@ -213,8 +222,13 @@ async def _ingest_html(url: str, html: str) -> IngestResult:
     if json_ld is not None:
         canonical = recipe_from_json_ld(json_ld)
         if canonical is not None:
+            # The page text is kept too: tips usually sit outside the JSON-LD.
+            verbatim = Verbatim(
+                kind="url", url=url, json_ld=json_ld, page_text=_readable_text(html) or None
+            )
+            canonical = await _with_page_tips(canonical, verbatim)
             return IngestResult(
-                verbatim=Verbatim(kind="url", url=url, json_ld=json_ld),
+                verbatim=verbatim,
                 canonical=canonical,
                 needs_review=len(canonical.ingredients) < 2 or len(canonical.steps) < 1,
                 image_urls=await _ordered_image_urls(_json_ld_image_urls(json_ld), html),
@@ -223,10 +237,12 @@ async def _ingest_html(url: str, html: str) -> IngestResult:
     # 2) recipe-scrapers on the same HTML (microdata / site-specific), no LLM
     scraped, scraped_images = _recipe_from_scraper(html, url)
     if scraped is not None:
+        verbatim = Verbatim(
+            kind="url", url=url, json_ld=json_ld, page_text=_readable_text(html) or None
+        )
+        scraped = await _with_page_tips(scraped, verbatim)
         return IngestResult(
-            verbatim=Verbatim(
-                kind="url", url=url, json_ld=json_ld, page_text=_readable_text(html) or None
-            ),
+            verbatim=verbatim,
             canonical=scraped,
             needs_review=len(scraped.ingredients) < 2 or len(scraped.steps) < 1,
             image_urls=await _ordered_image_urls(scraped_images, html),

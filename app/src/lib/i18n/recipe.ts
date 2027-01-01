@@ -124,6 +124,11 @@ const en = {
   addStep: 'Add step',
   saveSteps: 'Save steps',
   noSteps: 'No steps extracted.',
+  // Tips
+  tips: 'Tips',
+  tipN: 'Tip {n}',
+  addTip: 'Add a tip',
+  saveTips: 'Save tips',
   // Bottom actions
   deleteRecipe: 'Delete recipe',
   addToSlot: 'Add to {day} {slot}',
@@ -275,6 +280,11 @@ const es: typeof en = {
   addStep: 'Añadir paso',
   saveSteps: 'Guardar pasos',
   noSteps: 'No se extrajeron pasos.',
+  // Tips
+  tips: 'Consejos',
+  tipN: 'Consejo {n}',
+  addTip: 'Añadir un consejo',
+  saveTips: 'Guardar consejos',
   deleteRecipe: 'Eliminar receta',
   addToSlot: 'Añadir a {day} ({slot})',
   addToThisWeek: 'Añadir a esta semana',
@@ -421,6 +431,11 @@ const fr: typeof en = {
   addStep: 'Ajouter une étape',
   saveSteps: 'Enregistrer les étapes',
   noSteps: 'Aucune étape extraite.',
+  // Tips
+  tips: 'Astuces',
+  tipN: 'Astuce {n}',
+  addTip: 'Ajouter une astuce',
+  saveTips: 'Enregistrer les astuces',
   deleteRecipe: 'Supprimer la recette',
   addToSlot: 'Ajouter à {day} ({slot})',
   addToThisWeek: 'Ajouter à cette semaine',
@@ -567,6 +582,11 @@ const it: typeof en = {
   addStep: 'Aggiungi passaggio',
   saveSteps: 'Salva i passaggi',
   noSteps: 'Nessun passaggio estratto.',
+  // Tips
+  tips: 'Consigli',
+  tipN: 'Consiglio {n}',
+  addTip: 'Aggiungi un consiglio',
+  saveTips: 'Salva i consigli',
   deleteRecipe: 'Elimina ricetta',
   addToSlot: 'Aggiungi a {day} ({slot})',
   addToThisWeek: 'Aggiungi a questa settimana',
